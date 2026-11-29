@@ -1,0 +1,7 @@
+Use the attached QuPath CI Analysis skill and version 1 contract to create or edit a Python script for my analysis.
+
+Put the editable parameters at the top. Use the supplied source types, exact column names, and units. Return whichever of text, tables, plots, or QuPath images with overlays are appropriate for my task. Preserve the original Object ID for results that identify individual annotations or detections. Use source type and object ID for overlay requests.
+
+Return the complete .py file for me to review and run in QuPath. Ask for a missing column name or unit if it affects the analysis.
+
+My analysis task:

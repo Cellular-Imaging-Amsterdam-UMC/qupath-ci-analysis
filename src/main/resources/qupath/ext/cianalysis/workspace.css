@@ -1,0 +1,90 @@
+.ci-analysis {
+    -analysis-surface: derive(-fx-background, 4%);
+    -analysis-edge: derive(-fx-background, -13%);
+    -analysis-muted: #4f605e;
+    -analysis-accent: #176d64;
+    -analysis-keyword: #126958;
+    -analysis-string: #a0462d;
+    -analysis-number: #69559b;
+    -fx-background-color: -fx-background;
+    -fx-font-size: 13px;
+}
+.ci-analysis:dark {
+    -analysis-edge: derive(-fx-background, 25%);
+    -analysis-muted: #b5c6c3;
+    -analysis-keyword: #77d5bd;
+    -analysis-string: #f0af83;
+    -analysis-number: #c8b3ef;
+}
+.ci-analysis .analysis-header,
+.ci-analysis .analysis-status {
+    -fx-background-color: -analysis-surface;
+    -fx-border-color: transparent transparent -analysis-edge transparent;
+    -fx-padding: 11 13;
+}
+.ci-analysis .analysis-status {
+    -fx-border-color: -analysis-edge transparent transparent transparent;
+    -fx-padding: 8 13;
+}
+.ci-analysis .analysis-source {
+    -fx-padding: 10 13;
+}
+.ci-analysis .analysis-pane {
+    -fx-padding: 10 12 12 12;
+}
+.ci-analysis .analysis-title {
+    -fx-font-size: 20px;
+    -fx-font-weight: bold;
+}
+.ci-analysis .analysis-section-title {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+}
+.ci-analysis .analysis-muted {
+    -fx-text-fill: -analysis-muted;
+}
+.ci-analysis .analysis-primary {
+    -fx-background-color: -analysis-accent;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+    -fx-background-radius: 6px;
+    -fx-padding: 6 15;
+}
+.ci-analysis .analysis-primary:focused {
+    -fx-border-color: -fx-focus-color;
+    -fx-border-radius: 6px;
+}
+.ci-analysis .analysis-output-body {
+    -fx-background-color: -analysis-surface;
+    -fx-border-color: -analysis-edge;
+    -fx-border-radius: 5px;
+}
+.ci-analysis .analysis-editor,
+.ci-analysis .analysis-log {
+    -fx-font-family: "Monospaced";
+    -fx-font-size: 13px;
+}
+.ci-analysis .analysis-editor {
+    -fx-background-color: -fx-control-inner-background;
+}
+.ci-analysis .analysis-editor .text {
+    -fx-fill: -fx-text-inner-color;
+}
+.ci-analysis .analysis-editor .lineno {
+    -fx-background-color: -analysis-surface;
+    -fx-text-fill: -analysis-muted;
+}
+.ci-analysis .analysis-editor .keyword {
+    -fx-fill: -analysis-keyword;
+    -fx-font-weight: bold;
+}
+.ci-analysis .analysis-editor .string {
+    -fx-fill: -analysis-string;
+}
+.ci-analysis .analysis-editor .comment {
+    -fx-fill: -analysis-muted;
+    -fx-font-style: italic;
+}
+.ci-analysis .analysis-editor .number {
+    -fx-fill: -analysis-number;
+}

@@ -1,0 +1,202 @@
+package qupath.ext.cianalysis;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import qupath.lib.regions.ImageRegion;
+
+import javax.imageio.ImageIO;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, int exitCode) implements AutoCloseable {
+    private static final int MAX_ITEMS = 64;
+    private static final int MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_IMAGE_PIXELS = 24_000_000;
+
+    enum Kind {
+        TABLE, PLOT, IMAGE
+    }
+
+    record Item(Kind kind, String title, Path path, String source, String idColumn, ImageRegion region, String error) {}
+
+    static AnalysisResults load(RunFiles run, AnalysisInput input, int exit, PythonJob job)
+            throws IOException, InterruptedException {
+        var items = new ArrayList<Item>();
+        var declared = new HashSet<Path>();
+        var output = run.path().resolve("output");
+        if (!Files.isDirectory(output, LinkOption.NOFOLLOW_LINKS)
+                || !output.toRealPath().equals(run.path().toRealPath().resolve("output")))
+            throw new IOException("The script must leave its output/ directory in the run folder.");
+        var renderFolder = Files.createDirectory(run.path().resolve("rendered"));
+        var manifest = output.resolve("results.json");
+        if (Files.exists(manifest, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                manifest = resultPath(output, "results.json");
+                if (Files.size(manifest) > MAX_MANIFEST_BYTES)
+                    throw new IOException("results.json is larger than 4 MiB.");
+                try (var reader = Files.newBufferedReader(manifest, StandardCharsets.UTF_8)) {
+                    var json = JsonParser.parseReader(reader).getAsJsonObject();
+                    if (integer(json, "version", 1) != 1)
+                        throw new IOException("Unsupported results.json version.");
+                    loadDeclared(array(json, "items"), items, declared, output, renderFolder, input, job);
+                }
+            } catch (IOException | RuntimeException error) {
+                job.append("Could not read results.json: " + PythonJob.describe(error) + System.lineSeparator());
+            }
+        }
+        try (var paths = Files.list(output)) {
+            for (var path : paths.filter(each -> Files.isRegularFile(each, LinkOption.NOFOLLOW_LINKS))
+                    .sorted(Comparator.comparing(each -> each.getFileName().toString())).toList()) {
+                job.checkCancelled();
+                if (items.size() >= MAX_ITEMS) {
+                    job.append("The result list is limited to " + MAX_ITEMS + " items." + System.lineSeparator());
+                    break;
+                }
+                var kind = infer(path);
+                if (kind != null && !declared.contains(path.toRealPath()))
+                    items.add(fileItem(kind, path.getFileName().toString(), path, null, null));
+            }
+        }
+        return new AnalysisResults(run, input, List.copyOf(items), exit);
+    }
+
+    private static void loadDeclared(JsonArray definitions, List<Item> items, Set<Path> declared, Path output,
+                                     Path renderFolder, AnalysisInput input, PythonJob job) throws InterruptedException {
+        for (var definition : definitions) {
+            job.checkCancelled();
+            if (items.size() >= MAX_ITEMS)
+                break;
+            String title = "Result " + (items.size() + 1);
+            Kind kind = Kind.IMAGE;
+            try {
+                var json = definition.getAsJsonObject();
+                var type = string(json, "kind", "");
+                var name = string(json, "path", "");
+                title = string(json, "title", name.isBlank() ? title : name);
+                if (type.equals("qupath_image")) {
+                    job.append("Rendering " + title + " in QuPath…" + System.lineSeparator());
+                    var png = renderFolder.resolve("image-" + (items.size() + 1) + ".png");
+                    var region = OverlayRenderer.render(input, json, png, job);
+                    items.add(new Item(Kind.IMAGE, title, png, null, null, region, null));
+                    continue;
+                }
+                var path = resultPath(output, name);
+                declared.add(path);
+                var inferred = infer(path);
+                kind = switch (type) {
+                    case "" -> inferred;
+                    case "table" -> Kind.TABLE;
+                    case "plot" -> Kind.PLOT;
+                    case "image" -> Kind.IMAGE;
+                    default -> throw new IllegalArgumentException("Unknown result type: " + type);
+                };
+                if (inferred == null || (kind == Kind.TABLE) != (inferred == Kind.TABLE))
+                    throw new IOException("Tables must be CSV or TSV. Plots and images must be PNG.");
+                var source = string(json, "source", null);
+                var idColumn = string(json, "object_id_column", null);
+                items.add(fileItem(kind, title, path, source, idColumn));
+            } catch (IOException | RuntimeException error) {
+                var detail = PythonJob.describe(error);
+                items.add(new Item(kind == null ? Kind.IMAGE : kind, title, null, null, null, null, detail));
+                job.append("Could not open " + title + ": " + detail + System.lineSeparator());
+            }
+        }
+    }
+
+    private static Item fileItem(Kind kind, String title, Path path, String source, String idColumn) {
+        try {
+            if (kind != Kind.TABLE)
+                validatePng(path);
+            return new Item(kind, title, path, source, idColumn, null, null);
+        } catch (IOException | RuntimeException error) {
+            return new Item(kind, title, null, null, null, null, PythonJob.describe(error));
+        }
+    }
+
+    private static Path resultPath(Path output, String name) throws IOException {
+        var relative = Path.of(name);
+        var normalized = output.resolve(relative).normalize();
+        if (name.isBlank() || relative.isAbsolute() || !normalized.startsWith(output)
+                || !Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Expected a file inside output/: " + name);
+        var root = output.toRealPath();
+        var real = normalized.toRealPath();
+        if (!real.startsWith(root))
+            throw new IOException("The result points outside output/: " + name);
+        return real;
+    }
+
+    private static Kind infer(Path path) {
+        var name = path.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (name.endsWith(".csv") || name.endsWith(".tsv"))
+            return Kind.TABLE;
+        return name.endsWith(".png") ? Kind.PLOT : null;
+    }
+
+    private static void validatePng(Path path) throws IOException {
+        try (var stream = ImageIO.createImageInputStream(path.toFile())) {
+            if (stream == null)
+                throw new IOException("The result is not a readable PNG.");
+            var readers = ImageIO.getImageReaders(stream);
+            if (!readers.hasNext())
+                throw new IOException("The result is not a readable PNG.");
+            var reader = readers.next();
+            try {
+                reader.setInput(stream);
+                if (!"png".equalsIgnoreCase(reader.getFormatName()))
+                    throw new IOException("Plots and images must be PNG.");
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                if (width < 1 || height < 1 || width * (long) height > MAX_IMAGE_PIXELS)
+                    throw new IOException("The PNG exceeds the 24-megapixel preview limit.");
+            } finally {
+                reader.dispose();
+            }
+        }
+    }
+
+    static String string(JsonObject object, String key, String fallback) {
+        var value = object.get(key);
+        if (value == null || value.isJsonNull())
+            return fallback;
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())
+            throw new IllegalArgumentException(key + " must be text.");
+        return value.getAsString();
+    }
+
+    static int integer(JsonObject object, String key, int fallback) {
+        var value = object.get(key);
+        if (value == null || value.isJsonNull())
+            return fallback;
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())
+            throw new IllegalArgumentException(key + " must be a whole number.");
+        try {
+            return value.getAsBigDecimal().intValueExact();
+        } catch (ArithmeticException error) {
+            throw new IllegalArgumentException(key + " must be a whole number.", error);
+        }
+    }
+
+    static JsonArray array(JsonObject object, String key) {
+        return object.has(key) ? object.getAsJsonArray(key) : new JsonArray();
+    }
+
+    static JsonObject object(JsonObject object, String key) {
+        return object.has(key) ? object.getAsJsonObject(key) : new JsonObject();
+    }
+
+    @Override
+    public void close() {
+        files.close();
+    }
+}

@@ -1,0 +1,494 @@
+import java.awt.image.BufferedImage
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.Callable
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import javax.imageio.ImageIO
+import javafx.application.ColorScheme
+import javafx.application.Platform
+import javafx.embed.swing.SwingFXUtils
+import javafx.scene.control.DialogPane
+import javafx.scene.input.Clipboard
+import javafx.stage.Stage
+import javafx.stage.Window
+import qupath.lib.gui.QuPathGUI
+import qupath.lib.gui.prefs.PathPrefs
+import qupath.lib.gui.prefs.QuPathStyleManager
+import qupath.lib.images.ImageData
+import qupath.lib.images.servers.ImageServers
+import qupath.lib.objects.PathObjects
+import qupath.lib.objects.classes.PathClass
+import qupath.lib.projects.Projects
+import qupath.lib.regions.ImagePlane
+import qupath.lib.roi.ROIs
+
+def work = Path.of(System.getenv('CI_ANALYSIS_TEST_WORK'))
+def imagePath = Path.of(System.getenv('CI_ANALYSIS_TEST_IMAGE'))
+def userPath = Path.of(System.getenv('QUPATH_BASE'), 'QuPathExtensions')
+PathPrefs.userPathProperty().set(userPath.toString())
+
+def onFx = { Closure action ->
+    def task = new FutureTask(action as Callable)
+    Platform.runLater(task)
+    task.get(30, TimeUnit.SECONDS)
+}
+def waitFor = { String name, Closure check ->
+    def end = System.nanoTime() + TimeUnit.SECONDS.toNanos(65)
+    while (System.nanoTime() < end) {
+        def value = onFx(check)
+        if (value)
+            return value
+        Thread.sleep(100)
+    }
+    throw new IllegalStateException("Timed out waiting for $name")
+}
+def findStage = { String title ->
+    Window.windows.find { it instanceof Stage && it.showing && it.title == title }
+}
+def field = { Object object, String name ->
+    def field = object.class.getDeclaredField(name)
+    assert field.trySetAccessible()
+    field.get(object)
+}
+
+def startup = new FutureTask({
+    Platform.setImplicitExit(false)
+    QuPathGUI.createInstance(new Stage())
+} as Callable)
+Platform.startup(startup)
+def gui = startup.get(30, TimeUnit.SECONDS)
+def previousClipboard = [:]
+def clipboardChanged = false
+
+try {
+    def menu = waitFor('CI Analysis extension menu') {
+        gui.getMenu('Extensions', false)?.items?.find { it.text == 'CI Analysis' }
+    }
+    def action = onFx {
+        assert menu.graphic != null
+        def siblingNames = gui.getMenu('Extensions', false).items*.text
+        assert siblingNames.contains('CI Denoise')
+        assert siblingNames.contains('CI Deconvolve')
+        menu.items.find { it.text == 'Open Analysis…' }
+    }
+    assert action?.onAction != null
+    def installed = Path.of(action.onAction.class.protectionDomain.codeSource.location.toURI())
+    assert installed.toRealPath() == userPath.resolve('extensions').resolve(System.getenv('CI_ANALYSIS_TEST_JAR')).toRealPath()
+    def ownerField = action.onAction.class.declaredFields.find { it.type.name == 'qupath.ext.cianalysis.CIAnalysisExtension' }
+    assert ownerField.trySetAccessible()
+    def extension = ownerField.get(action.onAction)
+    def loader = extension.class.classLoader
+
+    def projectFolder = Files.createDirectory(work.resolve('Smoke Project'))
+    def project = Projects.createProject(projectFolder.toFile(), BufferedImage.class)
+    project.syncChanges()
+    def scripts = Files.createDirectories(projectFolder.resolve('pythonscripts'))
+    def projectScript = scripts.resolve('example.py')
+    Files.writeString(projectScript, "print('saved example')\n")
+
+    def server = ImageServers.buildServer(imagePath.toUri())
+    assert server.width >= 180 && server.height >= 180
+    def data = new ImageData(server, server.isRGB() ? ImageData.ImageType.OTHER : ImageData.ImageType.FLUORESCENCE)
+    def plane = ImagePlane.getDefaultPlane()
+    def anno = PathObjects.createAnnotationObject(ROIs.createRectangleROI(30, 31, 110, 95, plane))
+    def first = PathObjects.createDetectionObject(ROIs.createRectangleROI(45, 49, 23, 20, plane), PathClass.fromString('Positive'))
+    def second = PathObjects.createDetectionObject(ROIs.createRectangleROI(92, 70, 16, 15, plane))
+    def name = 'Marker µm'
+    anno.measurementList.put(name, 4.125)
+    first.measurementList.put(name, 12.3456789)
+    first.setName('Célula α')
+    second.setName('Secondary cell')
+    data.hierarchy.addObjects([anno, first, second])
+
+    onFx {
+        gui.setProject(project)
+        gui.viewer.setImageData(data)
+        gui.stage.show()
+        action.fire()
+    }
+    def stage = waitFor('Analysis window') { findStage('CI Analysis') }
+    def window = field(extension, 'window')
+    def control = { String id -> stage.scene.lookup('#' + id) }
+    def edit = { String script -> control('analysis-editor').load(script) }
+    def launch = { onFx { control('analysis-run').fire() } }
+    def finished = {
+        waitFor('analysis run to finish') { !control('analysis-run').disabled }
+    }
+    def tabs = { control('analysis-output-tabs') }
+    def show = { String text ->
+        onFx { tabs().selectionModel.select(tabs().tabs.find { it.text == text }); stage.scene.root.layout() }
+    }
+    def status = { control('analysis-status').text }
+    def log = { control('analysis-log').text }
+    onFx {
+        assert stage.icons.first().pixelReader.getColor(5, 6).green > stage.icons.first().pixelReader.getColor(5, 6).red
+        assert tabs().tabs*.text == ['Text', 'Tables', 'Plots', 'Images']
+        assert control('analysis-editor').text.contains('TOP_ROWS =')
+        assert control('analysis-editor').paragraphGraphicFactory != null
+        control('analysis-annotations').selected = true
+    }
+    onFx { control('analysis-settings').fire() }
+    def settings = waitFor('Python settings') { findStage('CI Analysis Settings') }
+    onFx { settings.scene.root.lookupAll('.button').find { it.text == 'Test Python' }.fire() }
+    def pythonReport = waitFor('bundled Python import check') {
+        def detail = settings.scene.lookup('#analysis-python-status').text
+        detail.startsWith('Checking Python') ? null : detail
+    }
+    assert pythonReport.startsWith('Python is ready.') : pythonReport
+    onFx {
+        assert settings.scene.lookup('#analysis-python-status').text.contains('matplotlib:')
+        settings.scene.root.lookupAll('.button').find { it.text == 'Cancel' }.fire()
+    }
+    launch()
+    finished()
+    onFx {
+        assert status() == 'Finished.' : log()
+        assert log().contains('Annotations: 1 objects')
+        assert log().contains('Detections: 2 objects')
+    }
+    show('Images')
+    waitFor('starter overlay images') { control('analysis-images-image')?.image != null }
+    onFx {
+        assert control('analysis-images-items').items*.title() == ['Annotations overlay', 'Detections overlay']
+    }
+    println 'PASS: shipped starter produced results for both live sources in the installed GUI.'
+
+    def overlayScript = '''
+import json
+import pathlib
+import shutil
+import sys
+
+import matplotlib.pyplot as plt
+import pandas as pd
+
+root = pathlib.Path(sys.argv[1]).parent
+request = json.loads((root / "request.json").read_text(encoding="utf-8"))
+output = root / "output"
+d = request["sources"]["detections"]
+table = pd.read_csv(root / d["path"], sep=d["delimiter"], encoding=d["encoding"])
+assert table["Marker µm"].isna().sum() == 1
+hit = table.loc[table["Marker µm"].idxmax()]
+assert hit["Name"] == "Célula α"
+assert abs(hit["Marker µm"] - 12.3456789) < 1e-5
+table.to_csv(output / "table.csv", index=False)
+plt.plot([0, 1], [1, 0])
+plt.savefig(output / "plot.png")
+shutil.copyfile(output / "plot.png", output / "generated.png")
+key = {"source": "detections", "object_id": hit["Object ID"], "mode": "fill", "color": "#ff0000"}
+r = {"x": 31, "y": 37, "width": 150, "height": 130, "z": 0, "t": 0}
+parts = [
+    {"kind":"table", "path":"table.csv", "title":"Objects", "source":"detections", "object_id_column":"Object ID"},
+    {"kind":"image", "path":"generated.png", "title":"Script image"},
+    {"kind":"qupath_image", "title":"Overlay", "region":r, "overlays":[key]},
+    {"kind":"qupath_image", "title":"Base", "region":r},
+    {"kind":"qupath_image", "title":"Invalid plane", "region":dict(r, z=999)},
+]
+(output / "results.json").write_text(json.dumps({"version": 1, "items": parts}), encoding="utf-8")
+print("Four output types verified")
+'''
+    onFx { edit(overlayScript) }
+    launch()
+    finished()
+    onFx { assert status() == 'Finished.' : log() }
+    show('Images')
+    def selectImage = { String title ->
+        onFx {
+            def box = control('analysis-images-items')
+            box.selectionModel.select(box.items.find { it.title() == title })
+        }
+        waitFor(title + ' displayed') { control('analysis-images-image')?.image }
+    }
+    def overlay = selectImage('Overlay')
+    def base = selectImage('Base')
+    assert overlay.width == 150 && overlay.height == 130
+    assert overlay.pixelReader.getArgb(23, 20) != base.pixelReader.getArgb(23, 20)
+    assert overlay.pixelReader.getArgb(80, 85) == base.pixelReader.getArgb(80, 85)
+    assert first.pathClass == PathClass.fromString('Positive')
+    assert data.hierarchy.detectionObjects.size() == 2
+    assert selectImage('Script image').width > 0
+    onFx {
+        def box = control('analysis-images-items')
+        assert box.items.find { it.title() == 'Invalid plane' }.error().contains('outside the source image')
+    }
+    selectImage('Overlay')
+    onFx {
+        def clipboard = Clipboard.systemClipboard
+        clipboard.contentTypes.each { flavor ->
+            def value = clipboard.getContent(flavor)
+            if (value != null)
+                previousClipboard.put(flavor, value)
+        }
+        clipboardChanged = true
+        assert !control('analysis-images-save').disabled
+        control('analysis-images-copy').fire()
+        assert clipboard.hasImage()
+        assert clipboard.image.width == 150
+        assert clipboard.image.pixelReader.getArgb(23, 20) == overlay.pixelReader.getArgb(23, 20)
+        control('analysis-images-viewer').fire()
+        assert Math.abs(gui.viewer.getCenterPixelX() - 106.0) < 0.01
+        assert gui.viewer.getZPosition() == 0
+        assert gui.viewer.getTPosition() == 0
+        ImageIO.write(SwingFXUtils.fromFXImage(stage.scene.root.snapshot(null, null), null), 'PNG', work.resolve('images-tab.png').toFile())
+    }
+    def pane = field(window, 'output')
+    def imageResult = field(pane, 'results').items().find { it.title() == 'Overlay' }
+    def writer = pane.class.getDeclaredMethod('writeItem', imageResult.class, Path.class)
+    assert writer.trySetAccessible()
+    def savedImage = work.resolve('rendered-overlay.png')
+    writer.invoke(null, imageResult, savedImage)
+    assert ImageIO.read(savedImage.toFile()).getRGB(23, 20) == overlay.pixelReader.getArgb(23, 20)
+
+    show('Tables')
+    waitFor('table rows') { control('analysis-tables-table')?.items?.size() == 2 }
+    onFx {
+        def table = control('analysis-tables-table')
+        def nameColumn = table.columns.findIndexOf { it.text == 'Name' }
+        def row = table.items.find { it[nameColumn] == 'Célula α' }
+        table.selectionModel.select(row)
+        control('analysis-tables-viewer').fire()
+        assert gui.viewer.selectedObject == first
+        control('analysis-tables-copy').fire()
+        assert Clipboard.systemClipboard.string.contains('Célula α')
+        assert !control('analysis-tables-save').disabled
+    }
+    show('Plots')
+    waitFor('plot loaded') { control('analysis-plots-image')?.image }
+    onFx {
+        control('analysis-plots-copy').fire()
+        assert Clipboard.systemClipboard.hasImage()
+    }
+    show('Text')
+    onFx {
+        control('analysis-text-copy').fire()
+        assert Clipboard.systemClipboard.string.contains('Four output types verified')
+    }
+    println 'PASS: Images displays native overlay and Python PNG; pixel, clipboard, and viewer checks passed for the four tabs.'
+
+    def stackServer = ImageServers.buildServer(Path.of(System.getenv('CI_ANALYSIS_TEST_STACK')).toUri())
+    assert stackServer.nZSlices() == 2 && stackServer.nTimepoints() == 2
+    def stack = new ImageData(stackServer, ImageData.ImageType.FLUORESCENCE)
+    def layered = PathObjects.createDetectionObject(ROIs.createRectangleROI(52, 48, 18, 20, ImagePlane.getPlane(1, 1)))
+    stack.hierarchy.addObject(layered)
+    show('Images')
+    selectImage('Overlay')
+    onFx {
+        gui.viewer.setImageData(stack)
+        control('analysis-images-viewer').fire()
+        assert status().contains('requires the source image')
+        control('analysis-annotations').selected = false
+        gui.viewer.setZPosition(1)
+        gui.viewer.setTPosition(1)
+        def display = gui.viewer.imageDisplay
+        def channel = display.availableChannels().getFirst()
+        display.setChannelSelected(channel, true)
+        display.setUseGrayscaleLuts(true)
+        display.setMinMaxDisplay(channel, 0.0f, 255.0f)
+        edit('''
+import csv
+import json
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+r = json.loads(p.read_text())
+d = r["sources"]["detections"]
+with (p.parent / d["path"]).open(encoding=d["encoding"], newline="") as stream:
+    hit = next(csv.DictReader(stream, delimiter=d["delimiter"]))
+assert r["image"]["z"] == r["image"]["t"] == 1
+shape = {"object_id": hit["Object ID"], "mode": "fill", "color": "#ff0000"}
+result = [
+    {"kind":"qupath_image", "title":"Active plane", "overlays":[shape]},
+    {"kind":"qupath_image", "title":"Other plane", "region":{"z":0, "t":0}},
+]
+(p.parent / "output" / "results.json").write_text(json.dumps({"version":1, "items":result}))
+''')
+    }
+    launch()
+    finished()
+    onFx { assert status() == 'Finished.' : log() }
+    def plane1 = selectImage('Active plane')
+    assert plane1.pixelReader.getArgb(59, 54) != plane1.pixelReader.getArgb(30, 30)
+    def plane0 = selectImage('Other plane')
+    assert plane1.pixelReader.getArgb(30, 30) != plane0.pixelReader.getArgb(30, 30)
+    selectImage('Active plane')
+    onFx {
+        gui.viewer.setZPosition(0)
+        gui.viewer.setTPosition(0)
+        control('analysis-images-viewer').fire()
+        assert gui.viewer.getZPosition() == 1 && gui.viewer.getTPosition() == 1
+        gui.viewer.setImageData(data)
+    }
+    println 'PASS: native Z/T rendering, source-binding check, and navigation to a nonzero plane.'
+
+    onFx {
+        control('analysis-annotations').selected = false
+        control('analysis-selected-only').selected = true
+        gui.viewer.setSelectedObject(second)
+        edit('''
+import json
+from pathlib import Path
+import sys
+import pandas as pd
+p = Path(sys.argv[1])
+s = json.loads(p.read_text())["sources"]
+assert set(s) == {"detections"}
+d = s["detections"]
+frame = pd.read_csv(p.parent / d["path"], sep=d["delimiter"])
+assert list(frame["Name"]) == ["Secondary cell"], frame["Name"]
+print("Selected detection passed")
+''')
+    }
+    launch()
+    finished()
+    onFx { assert log().contains('Selected detection passed') : log() }
+
+    def exported = work.resolve('Measurements µ.txt')
+    Files.writeString(exported, '\ufeffImage\tMarker µm\r\nField 01\t2.5\r\nField 02\t3.5\r\n')
+    onFx {
+        def file = window.class.getDeclaredField('measurementFile')
+        assert file.trySetAccessible()
+        file.set(window, exported)
+        def mode = control('analysis-input-mode')
+        mode.value = mode.items.find { it.toString() == 'Measurement File' }
+        edit('''
+import json
+from pathlib import Path
+import sys
+import pandas as pd
+p = Path(sys.argv[1])
+req = json.loads(p.read_text())
+assert "image" not in req
+f = req["sources"]["file"]
+frame = pd.read_csv(p.parent / f["path"], sep=f["delimiter"], encoding=f["encoding"])
+assert frame["Marker µm"].sum() == 6.0
+frame.to_csv(p.parent / "output" / "full.csv", index=False)
+print("BOM measurement file passed")
+''')
+    }
+    waitFor('file delimiter preview') { control('analysis-source-info').text.contains('Marker µm') }
+    launch()
+    finished()
+    onFx { assert log().contains('BOM measurement file passed') : log() }
+    def activeOutput = field(window, 'output')
+    def results = field(activeOutput, 'results')
+    def item = results.items().find { it.path()?.fileName?.toString() == 'full.csv' }
+    def previewClass = loader.loadClass('qupath.ext.cianalysis.TablePreview')
+    def saveTable = previewClass.getDeclaredMethod('save', Path.class, Path.class)
+    assert saveTable.trySetAccessible()
+    def saved = work.resolve('Full export.tsv')
+    saveTable.invoke(null, item.path(), saved)
+    assert Files.readAllLines(saved) == ['Image\tMarker µm', 'Field 01\t2.5', 'Field 02\t3.5']
+    println 'PASS: selected detection and UTF-8 BOM file input; full table re-exported as TSV.'
+
+    onFx {
+        control('analysis-ai').fire()
+    }
+    def ai = waitFor('AI Help') { findStage('AI Help') }
+    onFx { ai.scene.lookup('#analysis-ai-schema').selected = true }
+    waitFor('schema-only prompt') { ai.scene.lookup('#analysis-ai-prompt').text.contains('Marker µm') }
+    onFx {
+        def prompt = ai.scene.lookup('#analysis-ai-prompt').text
+        assert !prompt.contains('Field 01')
+        assert !prompt.contains(exported.toString())
+        def content = (DialogPane) ai.scene.root
+        content.lookupButton(content.buttonTypes.find { it.text == 'Copy Prompt' }).fire()
+        assert Clipboard.systemClipboard.string == prompt
+        content.lookupButton(content.buttonTypes.find { it.text == 'Close' }).fire()
+    }
+    def assets = loader.loadClass('qupath.ext.cianalysis.AnalysisAssets')
+    def skill = assets.getDeclaredMethod('saveSkill', Path.class)
+    assert skill.trySetAccessible()
+    def bundle = work.resolve('skill.zip')
+    skill.invoke(null, bundle)
+    new java.util.zip.ZipFile(bundle.toFile()).withCloseable { zip ->
+        assert zip.getEntry('qupath-ci-analysis/SKILL.md')
+        assert zip.getEntry('qupath-ci-analysis/references/contract.md')
+        assert zip.getEntry('qupath-ci-analysis/scripts/measurement-summary.py')
+    }
+    println 'PASS: copied AI prompt and verified the skill bundle, with schema metadata only.'
+
+    onFx { edit('raise RuntimeError("expected traceback")') }
+    launch()
+    finished()
+    onFx {
+        assert status().contains('Python exited with an error')
+        assert log().contains('RuntimeError: expected traceback')
+    }
+    onFx {
+        edit('''
+import subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+print(f"Child PID {child.pid}", flush=True)
+time.sleep(60)
+''')
+    }
+    launch()
+    def child = waitFor('Python subprocess') {
+        def match = log() =~ /Child PID (\d+)/
+        match.find() ? match.group(1).toLong() : null
+    }
+    onFx { control('analysis-stop').fire() }
+    finished()
+    waitFor('stopped descendant process') { !ProcessHandle.of(child).map { it.alive }.orElse(false) }
+    onFx { assert status() == 'Run stopped.' }
+
+    onFx {
+        def projectScripts = control('analysis-project-scripts')
+        projectScripts.show()
+        def entry = projectScripts.items.find { it.text == 'example.py' }
+        assert entry != null
+        // The test is replacing its own temporary draft.
+        def savedText = window.class.getDeclaredField('savedText')
+        assert savedText.trySetAccessible()
+        savedText.set(window, control('analysis-editor').text)
+        entry.fire()
+        projectScripts.hide()
+        assert control('analysis-editor').text.contains('saved example')
+        edit("print('updated example')\n")
+        control('analysis-script-save').fire()
+        assert Files.readString(projectScript).contains('updated example')
+        assert !Files.exists(projectFolder.resolve('output'))
+    }
+    println 'PASS: traceback, process-tree cancellation, and project-script persistence.'
+
+    def light = onFx { QuPathStyleManager.availableStylesProperty().find { it.colorScheme == ColorScheme.LIGHT } }
+    if (light != null) {
+        onFx {
+            QuPathStyleManager.selectedStyleProperty().set(light)
+            stage.scene.root.applyCss()
+            assert !stage.scene.root.pseudoClassStates*.pseudoClassName.contains('dark')
+            ImageIO.write(SwingFXUtils.fromFXImage(stage.scene.root.snapshot(null, null), null), 'PNG', work.resolve('light-theme.png').toFile())
+        }
+    }
+    def dark = onFx { QuPathStyleManager.availableStylesProperty().find { it.colorScheme == ColorScheme.DARK } }
+    if (dark != null) {
+        onFx {
+            QuPathStyleManager.selectedStyleProperty().set(dark)
+            stage.scene.root.applyCss()
+            assert stage.scene.root.pseudoClassStates*.pseudoClassName.contains('dark')
+            ImageIO.write(SwingFXUtils.fromFXImage(stage.scene.root.snapshot(null, null), null), 'PNG', work.resolve('dark-theme.png').toFile())
+        }
+    }
+    onFx { stage.fireEvent(new javafx.stage.WindowEvent(stage, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST)) }
+    waitFor('temporary result cleanup') {
+        def directories = work.resolve('qupath-ci-analysis')
+        if (!Files.isDirectory(directories))
+            return true
+        Files.list(directories).withCloseable { it.findAny().isEmpty() }
+    }
+} catch (AssertionError error) {
+    throw new IllegalStateException("CI Analysis smoke assertion failed: " + error.message, error)
+} finally {
+    try {
+        onFx {
+            if (clipboardChanged)
+                Clipboard.systemClipboard.setContent(previousClipboard)
+            Window.windows.toList().reverseEach { it.hide() }
+        }
+    } finally {
+        Platform.exit()
+    }
+}
+println 'CI_ANALYSIS_STANDALONE_SMOKE_OK'

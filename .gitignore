@@ -1,1 +1,4 @@
 .work/
+.gradle/
+build/
+__pycache__/

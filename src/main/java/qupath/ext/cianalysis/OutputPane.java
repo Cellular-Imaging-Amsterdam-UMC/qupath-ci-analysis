@@ -1,0 +1,442 @@
+package qupath.ext.cianalysis;
+
+import javafx.application.Platform;
+import javafx.beans.property.ReadOnlyStringWrapper;
+import javafx.collections.FXCollections;
+import javafx.geometry.Pos;
+import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.SelectionMode;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
+import javafx.scene.control.TextArea;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.stage.FileChooser;
+import javafx.stage.Stage;
+import javafx.util.StringConverter;
+import qupath.lib.gui.QuPathGUI;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
+
+final class OutputPane extends VBox {
+    private final Stage stage;
+    private final QuPathGUI qupath;
+    private final Executor files;
+    private final Consumer<String> status;
+    private final Label context = new Label("Run a script to see its results.");
+    private final TextArea text = new TextArea();
+    private final Button saveText = new Button("Save…");
+    private final Button copyText = new Button("Copy");
+    private final Tab textTab;
+    private final TabPane tabs;
+    private final ResultView tables;
+    private final ResultView plots;
+    private final ResultView images;
+    private AnalysisResults results;
+
+    OutputPane(Stage stage, QuPathGUI qupath, Executor files, Consumer<String> status) {
+        super(9);
+        this.stage = stage;
+        this.qupath = qupath;
+        this.files = files;
+        this.status = status;
+        setMinWidth(335);
+        getStyleClass().add("analysis-pane");
+        var heading = new Label("Results");
+        heading.getStyleClass().add("analysis-section-title");
+        context.setWrapText(true);
+        context.getStyleClass().add("analysis-muted");
+        text.setId("analysis-log");
+        text.setEditable(false);
+        text.setWrapText(false);
+        text.getStyleClass().add("analysis-log");
+        VBox.setVgrow(text, Priority.ALWAYS);
+        saveText.setId("analysis-text-save");
+        copyText.setId("analysis-text-copy");
+        saveText.disableProperty().bind(text.textProperty().isEmpty());
+        copyText.disableProperty().bind(text.textProperty().isEmpty());
+        saveText.setOnAction(event -> {
+            var value = text.getText();
+            save("analysis.txt", "Text file", "*.txt", target -> Files.writeString(target, value, StandardCharsets.UTF_8));
+        });
+        copyText.setOnAction(event -> copy(text.getSelectedText().isEmpty() ? text.getText() : text.getSelectedText(), null));
+        textTab = new Tab("Text", new VBox(8, text, new HBox(6, saveText, copyText)));
+        tables = new ResultView("Tables", AnalysisResults.Kind.TABLE);
+        plots = new ResultView("Plots", AnalysisResults.Kind.PLOT);
+        images = new ResultView("Images", AnalysisResults.Kind.IMAGE);
+        tabs = new TabPane(textTab, tables.tab, plots.tab, images.tab);
+        tabs.setId("analysis-output-tabs");
+        tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        VBox.setVgrow(tabs, Priority.ALWAYS);
+        getChildren().addAll(heading, context, tabs);
+    }
+
+    void begin(String label) {
+        clear();
+        context.setText(label);
+        text.clear();
+        tabs.getSelectionModel().select(textTab);
+    }
+
+    void log(String value) {
+        if (value == null)
+            return;
+        text.setText(value);
+        text.positionCaret(value.length());
+    }
+
+    void complete(AnalysisResults latest, String label) {
+        results = latest;
+        context.setText(label);
+        tables.fill(latest.items());
+        plots.fill(latest.items());
+        images.fill(latest.items());
+        if (latest.exitCode() == 0) {
+            if (!images.items.getItems().isEmpty())
+                tabs.getSelectionModel().select(images.tab);
+            else if (!plots.items.getItems().isEmpty())
+                tabs.getSelectionModel().select(plots.tab);
+            else if (!tables.items.getItems().isEmpty())
+                tabs.getSelectionModel().select(tables.tab);
+        }
+    }
+
+    void clear() {
+        var previous = results;
+        results = null;
+        tables.fill(List.of());
+        plots.fill(List.of());
+        images.fill(List.of());
+        if (previous != null)
+            files.execute(previous::close);
+    }
+
+    private void copy(String value, Image image) {
+        var content = new ClipboardContent();
+        if (image != null)
+            content.putImage(image);
+        else
+            content.putString(value);
+        status.accept(Clipboard.getSystemClipboard().setContent(content)
+                ? "Copied to the clipboard." : "Could not copy to the clipboard.");
+    }
+
+    private void save(String name, String description, String pattern, FileAction action) {
+        var chooser = new FileChooser();
+        chooser.setTitle("Save Result");
+        chooser.setInitialFileName(name);
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(description, pattern));
+        if (pattern.equals("*.csv"))
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Tab-separated table", "*.tsv"));
+        var selected = chooser.showSaveDialog(stage);
+        if (selected == null)
+            return;
+        var target = selected.toPath();
+        files.execute(() -> {
+            try {
+                writeAtomically(target, action);
+                Platform.runLater(() -> status.accept("Saved " + target.getFileName() + "."));
+            } catch (IOException | RuntimeException error) {
+                Platform.runLater(() -> status.accept("Could not save the result: " + PythonJob.describe(error)));
+            }
+        });
+    }
+
+    static void writeAtomically(Path target, FileAction action) throws IOException {
+        String name = target.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        String suffix = dot < 0 ? ".tmp" : name.substring(dot);
+        var temporary = Files.createTempFile(target.toAbsolutePath().getParent(), ".ci-analysis-", suffix);
+        try {
+            action.write(temporary);
+            try {
+                Files.move(temporary, target, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException error) {
+                Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    static void writeItem(AnalysisResults.Item item, Path destination) throws IOException {
+        if (item.kind() == AnalysisResults.Kind.TABLE)
+            TablePreview.save(item.path(), destination);
+        else
+            Files.copy(item.path(), destination, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    @FunctionalInterface
+    interface FileAction {
+        void write(Path target) throws IOException;
+    }
+
+    private final class ResultView {
+        final Tab tab;
+        final ComboBox<AnalysisResults.Item> items = new ComboBox<>();
+        private final AnalysisResults.Kind kind;
+        private final Label info = new Label();
+        private final StackPane body = new StackPane();
+        private final Button save = new Button("Save…");
+        private final Button copy = new Button("Copy");
+        private final Button navigate = new Button("Show in Viewer");
+        private final TableView<List<String>> table = new TableView<>();
+        private final ImageView imageView = new ImageView();
+        private TablePreview preview;
+        private Image image;
+        private int loadSequence;
+
+        ResultView(String label, AnalysisResults.Kind kind) {
+            this.kind = kind;
+            var prefix = "analysis-" + label.toLowerCase(java.util.Locale.ROOT);
+            items.setId(prefix + "-items");
+            save.setId(prefix + "-save");
+            copy.setId(prefix + "-copy");
+            navigate.setId(prefix + "-viewer");
+            table.setId(prefix + "-table");
+            imageView.setId(prefix + "-image");
+            items.setMaxWidth(Double.MAX_VALUE);
+            items.setPromptText("No " + label.toLowerCase(java.util.Locale.ROOT));
+            items.setConverter(new StringConverter<>() {
+                @Override
+                public String toString(AnalysisResults.Item value) {
+                    return value == null ? "" : value.title();
+                }
+
+                @Override
+                public AnalysisResults.Item fromString(String title) {
+                    return null;
+                }
+            });
+            info.setWrapText(true);
+            info.getStyleClass().add("analysis-muted");
+            body.setMinHeight(100);
+            body.getStyleClass().add("analysis-output-body");
+            VBox.setVgrow(body, Priority.ALWAYS);
+            var footer = new HBox(6, save, copy, navigate);
+            footer.setAlignment(Pos.CENTER_LEFT);
+            tab = new Tab(label, new VBox(8, items, info, body, footer));
+            items.valueProperty().addListener((value, before, after) -> load(after));
+            save.setOnAction(event -> saveSelected());
+            copy.setOnAction(event -> {
+                if (preview == null) {
+                    copy(null, image);
+                } else {
+                    var selection = table.getSelectionModel().getSelectedItems();
+                    copy(preview.clipboard(selection.isEmpty() ? table.getItems() : selection), null);
+                }
+            });
+            navigate.setOnAction(event -> navigate());
+            table.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
+            table.getSelectionModel().selectedItemProperty().addListener((value, before, after) -> updateControls());
+            table.setPlaceholder(new Label("The table has no rows."));
+            table.setOnMouseClicked(event -> {
+                if (event.getClickCount() == 2 && !navigate.isDisabled())
+                    navigate();
+            });
+            imageView.setPreserveRatio(true);
+            imageView.setSmooth(true);
+            imageView.setMouseTransparent(true);
+            imageView.fitWidthProperty().bind(body.widthProperty().subtract(12));
+            imageView.fitHeightProperty().bind(body.heightProperty().subtract(12));
+            load(null);
+        }
+
+        void fill(List<AnalysisResults.Item> results) {
+            items.getSelectionModel().clearSelection();
+            items.setItems(FXCollections.observableArrayList(results.stream().filter(item -> item.kind() == kind).toList()));
+            items.setDisable(items.getItems().isEmpty());
+            if (items.getItems().isEmpty())
+                load(null);
+            else
+                items.getSelectionModel().select(items.getItems().stream().filter(item -> item.error() == null)
+                        .findFirst().orElse(items.getItems().getFirst()));
+        }
+
+        private void load(AnalysisResults.Item item) {
+            int sequence = ++loadSequence;
+            preview = null;
+            image = null;
+            imageView.setImage(null);
+            table.getItems().clear();
+            table.getColumns().clear();
+            body.getChildren().clear();
+            updateControls();
+            if (item == null) {
+                info.setText("");
+                body.getChildren().add(new Label("No " + tab.getText().toLowerCase(java.util.Locale.ROOT) + " to show."));
+                return;
+            }
+            if (item.error() != null) {
+                info.setText("Could not open the result. " + item.error());
+                return;
+            }
+            info.setText("Loading " + item.title() + "…");
+            files.execute(() -> {
+                try {
+                    if (kind == AnalysisResults.Kind.TABLE) {
+                        var data = TablePreview.read(item.path());
+                        Platform.runLater(() -> {
+                            if (sequence == loadSequence)
+                                showTable(data);
+                        });
+                    } else {
+                        try (var stream = Files.newInputStream(item.path())) {
+                            var loaded = new Image(stream);
+                            if (loaded.isError())
+                                throw new IOException("The PNG could not be decoded.", loaded.getException());
+                            Platform.runLater(() -> {
+                                if (sequence == loadSequence)
+                                    showImage(item, loaded);
+                            });
+                        }
+                    }
+                } catch (IOException | RuntimeException error) {
+                    Platform.runLater(() -> {
+                        if (sequence == loadSequence)
+                            info.setText("Could not open the result. " + PythonJob.describe(error));
+                    });
+                }
+            });
+        }
+
+        private void showTable(TablePreview data) {
+            preview = data;
+            for (int i = 0; i < data.columns().size(); i++) {
+                int index = i;
+                var column = new TableColumn<List<String>, String>(data.columns().get(i));
+                column.setCellValueFactory(value -> new ReadOnlyStringWrapper(value.getValue().get(index)));
+                column.setComparator(OutputPane::compareCells);
+                column.setPrefWidth(Math.clamp(data.columns().get(i).length() * 8 + 20, 100, 300));
+                table.getColumns().add(column);
+            }
+            table.setItems(FXCollections.observableArrayList(data.rows()));
+            String count = data.moreRows() ? "First " + data.rows().size() + " rows" : data.rows().size() + " rows";
+            info.setText(count + " · " + (data.moreColumns() ? "first " : "") + data.columns().size() + " columns"
+                    + (data.moreRows() || data.moreColumns() ? " · Save… exports the full table." : ""));
+            body.getChildren().setAll(table);
+            updateControls();
+        }
+
+        private void showImage(AnalysisResults.Item item, Image loaded) {
+            image = loaded;
+            imageView.setImage(image);
+            var region = item.region();
+            String location = region == null ? "" : " · " + results.input().image.name()
+                    + " · X " + region.getX() + ", Y " + region.getY()
+                    + " · Z " + (region.getZ() + 1) + ", T " + (region.getT() + 1);
+            info.setText((int) image.getWidth() + " × " + (int) image.getHeight() + " px" + location);
+            body.getChildren().setAll(imageView);
+            updateControls();
+        }
+
+        private void updateControls() {
+            boolean available = preview != null || image != null;
+            save.setDisable(!available);
+            copy.setDisable(!available);
+            var item = items.getValue();
+            boolean linked = item != null && (item.region() != null
+                    || (item.idColumn() != null && item.source() != null && results != null && results.input().image != null));
+            navigate.setVisible(linked);
+            navigate.setManaged(linked);
+            navigate.setDisable(!available || (preview != null && table.getSelectionModel().getSelectedItem() == null));
+        }
+
+        private void saveSelected() {
+            var item = items.getValue();
+            if (item == null)
+                return;
+            var filename = item.title().replaceAll("[^\\p{L}\\p{N}_. -]", "_").strip();
+            if (filename.isEmpty())
+                filename = "analysis";
+            int dot = filename.lastIndexOf('.');
+            if (dot > 0 && filename.substring(dot).matches("(?i)\\.(csv|tsv|png)"))
+                filename = filename.substring(0, dot);
+            if (kind == AnalysisResults.Kind.TABLE) {
+                save(filename + ".csv", "Comma-separated table", "*.csv", target -> writeItem(item, target));
+            } else {
+                save(filename + ".png", "PNG image", "*.png", target -> writeItem(item, target));
+            }
+        }
+
+        private void navigate() {
+            var item = items.getValue();
+            var current = results;
+            var viewer = qupath.getViewer();
+            if (item == null || current == null || current.input().image == null)
+                return;
+            if (!current.input().image.isOpenIn(qupath, viewer)) {
+                status.accept("Show in Viewer requires the source image open in QuPath.");
+                return;
+            }
+            if (item.region() != null) {
+                var region = item.region();
+                viewer.setZPosition(region.getZ());
+                viewer.setTPosition(region.getT());
+                double fit = Math.max(region.getWidth() / Math.max(1, viewer.getView().getWidth() * 0.82),
+                        region.getHeight() / Math.max(1, viewer.getView().getHeight() * 0.82));
+                viewer.setDownsampleFactor(Math.max(0.1, fit));
+                viewer.setCenterPixelLocation(region.getX() + region.getWidth() / 2.0, region.getY() + region.getHeight() / 2.0);
+            } else {
+                var row = table.getSelectionModel().getSelectedItem();
+                var column = preview.columns().indexOf(item.idColumn());
+                if (row == null || column < 0)
+                    return;
+                try {
+                    var key = AnalysisInput.ObjectKey.parse(item.source(), row.get(column));
+                    if (!current.input().regions(List.of(key)).containsKey(key))
+                        throw new IllegalArgumentException("This row has no object in the measurement snapshot.");
+                    var hierarchy = viewer.getHierarchy();
+                    var candidates = item.source().equals("annotations") ? hierarchy.getAnnotationObjects() : hierarchy.getDetectionObjects();
+                    var object = candidates.stream().filter(key::matches).findFirst().orElse(null);
+                    if (object == null || !object.hasROI())
+                        throw new IllegalArgumentException("This object is no longer in the source image.");
+                    viewer.setSelectedObject(object);
+                    viewer.centerROI(object.getROI());
+                } catch (IllegalArgumentException error) {
+                    status.accept("Could not locate the result object. " + PythonJob.describe(error));
+                    return;
+                }
+            }
+            qupath.getStage().toFront();
+            viewer.getView().requestFocus();
+            status.accept("Showing the result in the QuPath viewer.");
+        }
+    }
+
+    private static int compareCells(String first, String second) {
+        Double numericFirst = numeric(first);
+        Double numericSecond = numeric(second);
+        if (numericFirst != null && numericSecond != null)
+            return Double.compare(numericFirst, numericSecond);
+        if ((numericFirst == null) != (numericSecond == null))
+            return numericFirst == null ? 1 : -1;
+        return String.CASE_INSENSITIVE_ORDER.compare(first, second);
+    }
+
+    private static Double numeric(String value) {
+        try {
+            return Double.parseDouble(value);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+}
