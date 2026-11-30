@@ -8,6 +8,8 @@ param(
 
     [string]$Jar,
 
+    [string]$ProjectFile,
+
     [switch]$Install,
 
     [switch]$Isolated
@@ -25,6 +27,21 @@ $runRoot = Join-Path (Split-Path -Parent $PSScriptRoot) '.work'
 $work = New-Item -ItemType Directory -Force -Path (Join-Path $runRoot ("standalone-" + [guid]::NewGuid().ToString('N')))
 $env:CI_ANALYSIS_TEST_WORK = $work.FullName
 $env:CI_ANALYSIS_TEST_JAR = [IO.Path]::GetFileName($jarPath)
+$env:CI_ANALYSIS_OUTPUT_EXAMPLE = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\examples\ci-analysis-output-test.py')).Path
+$env:CI_ANALYSIS_SMOKE_PROJECT_COPY = $null
+if ($ProjectFile) {
+    $project = Get-Item -LiteralPath (Resolve-Path -LiteralPath $ProjectFile).Path
+    $entry = (Get-Content -Raw -LiteralPath $project.FullName | ConvertFrom-Json).images | Select-Object -First 1
+    $entryId = [string]$entry.entryID
+    if ($entryId -notmatch '^\d+$') { throw 'The project must have a first image entry.' }
+    $projectCopy = New-Item -ItemType Directory -Path (Join-Path $work.FullName 'Supplied Project')
+    $dataCopy = New-Item -ItemType Directory -Path (Join-Path $projectCopy.FullName 'data')
+    $scriptsCopy = New-Item -ItemType Directory -Path (Join-Path $projectCopy.FullName 'pythonscripts')
+    Copy-Item -LiteralPath $project.FullName -Destination $projectCopy.FullName
+    Copy-Item -LiteralPath (Join-Path $project.DirectoryName "data\$entryId") -Destination $dataCopy.FullName -Recurse
+    Copy-Item -LiteralPath (Join-Path $project.DirectoryName 'pythonscripts\annotation-mean-intensity.py') -Destination $scriptsCopy.FullName
+    $env:CI_ANALYSIS_SMOKE_PROJECT_COPY = Join-Path $projectCopy.FullName $project.Name
+}
 $env:QUPATH_BASE = $standalone
 $python = Join-Path $standalone 'PythonEnvs\qupathenv'
 $env:QUPATH_FULL_PYTHON = Join-Path $python 'python.exe'

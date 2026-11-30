@@ -7,18 +7,17 @@ import javafx.application.Platform;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -27,26 +26,23 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
-/** Project scope and requests owned by the JavaFX thread. Network calls can only propose actions. */
+/** Project-scoped automation enabled by the user for the lifetime of the window. */
 final class McpSession implements AutoCloseable {
     private static final Gson GSON = new Gson();
     private static final int SCRIPT_BYTES = 512 * 1024;
     private static final int HISTORY_LIMIT = 32;
     private static final Pattern SCRIPT_NAME = Pattern.compile("[\\p{L}\\p{N}_][\\p{L}\\p{N} _.()\\-]{0,119}\\.[pP][yY]");
     private static final Pattern DEVICE_NAME = Pattern.compile("(?i)(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\\..*)?");
-    private static final Pattern REVISION = Pattern.compile("[a-f0-9]{64}");
+    private final AnalysisWindow window;
     private final Path directory;
-    private final AnalysisDialogs.InputSource capture;
-    private final Runnable changed;
     private final Map<String, Status> history = new LinkedHashMap<>();
     private final McpBridge bridge;
-    private Request pending;
+    private Completed output;
     private boolean closed;
 
-    McpSession(Path directory, AnalysisDialogs.InputSource capture, Runnable changed) throws IOException {
+    McpSession(AnalysisWindow window, Path directory) throws IOException {
+        this.window = window;
         this.directory = directory;
-        this.capture = capture;
-        this.changed = changed;
         requireDirectory();
         bridge = McpBridge.start(this::call);
     }
@@ -55,34 +51,46 @@ final class McpSession implements AutoCloseable {
         return bridge;
     }
 
-    Request pending() {
-        return pending;
-    }
-
     private JsonElement call(String tool, JsonObject arguments) throws Exception {
-        if (tool.equals("get_context"))
-            return context();
-        return onFx(() -> {
-            requireOpen();
-            return switch (tool) {
-                case "list_scripts" -> GSON.toJsonTree(Map.of("scripts", listScripts()));
-                case "read_script" -> GSON.toJsonTree(readScript(name(arguments)));
-                case "propose_script" -> GSON.toJsonTree(propose(arguments));
-                case "request_run" -> GSON.toJsonTree(requestRun(arguments));
-                case "get_status" -> GSON.toJsonTree(status(required(arguments, "request_id")));
-                default -> throw new IllegalArgumentException("Unknown Local MCP tool.");
+        try {
+            var result = switch (tool) {
+                case "get_context" -> context(Inputs.parse(arguments));
+                case "read_result" -> readResult(arguments);
+                default -> onFx(() -> dispatch(tool, arguments));
             };
-        });
+            log(tool + " · completed");
+            return result;
+        } catch (IOException error) {
+            log(tool + " · " + PythonJob.describe(error));
+            throw new IllegalStateException(PythonJob.describe(error), error);
+        } catch (Exception error) {
+            log(tool + " · " + PythonJob.describe(error));
+            throw error;
+        }
     }
 
-    private JsonObject context() throws Exception {
+    private JsonElement dispatch(String tool, JsonObject args) throws IOException {
+        requireOpen();
+        return switch (tool) {
+            case "list_scripts" -> GSON.toJsonTree(Map.of("scripts", listScripts()));
+            case "read_script" -> GSON.toJsonTree(readScript(name(args)));
+            case "write_script", "propose_script" -> GSON.toJsonTree(writeScript(args));
+            case "request_run" -> GSON.toJsonTree(run(args));
+            case "get_status" -> GSON.toJsonTree(status(required(args, "request_id")));
+            case "get_results" -> results(required(args, "request_id"));
+            default -> throw new IllegalArgumentException("Unknown Local MCP tool.");
+        };
+    }
+
+    private JsonObject context(Inputs selection) throws Exception {
         var context = new JsonObject();
+        context.addProperty("contract", "QuPath CI Analysis measurement contract");
         context.addProperty("contract_version", 1);
-        context.addProperty("run_requires_confirmation", true);
+        context.addProperty("script_contract", CONTRACT);
         var input = onFx(() -> {
             requireOpen();
             try {
-                return capture.capture();
+                return window.captureMcpInput(selection, false);
             } catch (IOException error) {
                 context.addProperty("input_status", PythonJob.describe(error));
                 return null;
@@ -91,28 +99,24 @@ final class McpSession implements AutoCloseable {
         if (input != null) {
             try (input) {
                 var bounded = new LinkedHashMap<String, Object>();
-                input.schema().forEach((key, fields) -> bounded.put(key, Map.of(
+                input.schema(false).forEach((key, fields) -> bounded.put(key, Map.of(
                         "columns", fields.stream().limit(512).toList(), "truncated", fields.size() > 512)));
                 context.add("sources", GSON.toJsonTree(bounded));
             } catch (IOException error) {
                 context.addProperty("input_status", "QuPath could not read the selected input schema.");
             }
         }
-        onFx(() -> {
-            requireOpen();
-            return null;
-        });
+        onFx(() -> { requireOpen(); return null; });
         return context;
     }
 
-    private java.util.List<String> listScripts() throws IOException {
+    private List<String> listScripts() throws IOException {
         requireDirectory();
         if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS))
-            return java.util.List.of();
+            return List.of();
         try (var files = Files.list(directory)) {
             return files.filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
-                    .map(path -> path.getFileName().toString()).filter(SCRIPT_NAME.asMatchPredicate())
-                    .sorted(Comparator.naturalOrder()).limit(512).toList();
+                    .map(path -> path.getFileName().toString()).filter(McpSession::validName).sorted().limit(512).toList();
         }
     }
 
@@ -126,122 +130,112 @@ final class McpSession implements AutoCloseable {
         return new Script(name, source, revision(source));
     }
 
-    private Status propose(JsonObject arguments) throws IOException {
-        requireIdleSlot();
-        var name = name(arguments);
-        var source = required(arguments, "source").replace("\r\n", "\n").replace('\r', '\n');
+    private Status writeScript(JsonObject args) throws IOException {
+        var name = name(args);
+        var source = required(args, "source").replace("\r\n", "\n").replace('\r', '\n');
         if (source.getBytes(StandardCharsets.UTF_8).length > SCRIPT_BYTES)
             throw new IllegalArgumentException("Local MCP supports scripts up to 512 KiB.");
-        var expected = AnalysisResults.string(arguments, "revision", null);
-        if (expected != null && !REVISION.matcher(expected).matches())
-            throw new IllegalArgumentException("Use the revision returned by read_script.");
-        var current = checkRevision(name, expected);
-        pending = new Request(UUID.randomUUID().toString(), name, source, current == null ? null : current.source(),
-                expected, true, false);
-        return remember(pending, "awaiting_review");
-    }
-
-    private Status requestRun(JsonObject arguments) throws IOException {
-        String id = AnalysisResults.string(arguments, "request_id", null);
-        String name = AnalysisResults.string(arguments, "name", null);
-        if ((id == null) == (name == null))
-            throw new IllegalArgumentException("Supply either a proposal request_id or a saved script name.");
-        if (id != null) {
-            if (pending == null || !id.equals(pending.request_id()))
-                throw new IllegalArgumentException("This proposal is no longer awaiting review. Use the saved script name or submit a new proposal.");
-            pending = new Request(id, pending.name(), pending.source(), pending.original(), pending.expectedRevision(),
-                    pending.proposal(), true);
-        } else {
-            requireIdleSlot();
-            var script = readScript(name(arguments));
-            pending = new Request(UUID.randomUUID().toString(), script.name(), script.source(), null,
-                    script.revision(), false, true);
-        }
-        return remember(pending, "awaiting_confirmation");
-    }
-
-    Status status(String id) {
-        var status = history.get(id);
-        if (status == null)
-            throw new IllegalArgumentException("The request ID was not found in this Local MCP session.");
-        return status;
-    }
-
-    void verify(Request request) throws IOException {
-        requireOpen();
-        if (pending != request)
-            throw new IllegalStateException("The MCP request changed. Close this review and open it again.");
-        checkRevision(request.name(), request.expectedRevision());
-    }
-
-    Path save(Request request) throws IOException {
-        verify(request);
+        var expected = AnalysisResults.string(args, "revision", null);
+        var target = path(name);
+        boolean exists = Files.exists(target, LinkOption.NOFOLLOW_LINKS);
+        if (exists && expected == null)
+            throw new IllegalArgumentException("This script already exists. Read it and supply its revision.");
+        if (expected != null && (!exists || !expected.equals(readScript(name).revision())))
+            throw new IllegalArgumentException("The script on disk changed. Read the current revision before editing.");
+        window.verifyMcpWrite(target);
         Files.createDirectories(directory);
-        var destination = path(request.name());
-        if (request.expectedRevision() == null) {
+        if (exists) {
+            OutputPane.writeAtomically(target, tmp -> Files.writeString(tmp, source, StandardCharsets.UTF_8));
+        } else {
+            var temporary = Files.createTempFile(directory, ".mcp-script-", ".tmp");
             try {
-                Files.writeString(destination, request.source(), StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
-            } catch (FileAlreadyExistsException error) {
-                throw new IOException("This script already exists. Refresh the proposal with its current revision.", error);
+                Files.writeString(temporary, source, StandardCharsets.UTF_8, StandardOpenOption.WRITE);
+                Files.move(temporary, target);
+            } finally {
+                Files.deleteIfExists(temporary);
             }
-        } else {
-            OutputPane.writeAtomically(destination, temporary -> Files.writeString(temporary, request.source(), StandardCharsets.UTF_8));
         }
-        if (request.runRequested()) {
-            pending = new Request(request.request_id(), request.name(), request.source(), null, revision(request.source()), false, true);
-            remember(pending, "awaiting_confirmation");
-        } else {
-            pending = null;
-            remember(request, "saved");
-        }
-        return destination;
+        window.mcpScriptWritten(target, source);
+        window.mcpEvent("Saved " + name);
+        return remember(new Status(newId(), name, "saved", revision(source)));
     }
 
-    void discard(Request request) {
-        if (pending == request) {
-            pending = null;
-            remember(request, "declined");
-        }
+    private Status run(JsonObject args) throws IOException {
+        var id = AnalysisResults.string(args, "request_id", null);
+        var givenName = AnalysisResults.string(args, "name", null);
+        if ((id == null) == (givenName == null))
+            throw new IllegalArgumentException("Supply either a saved script name or the request_id from write_script.");
+        var saved = id == null ? null : status(id);
+        if (saved != null && !saved.status().equals("saved"))
+            throw new IllegalArgumentException("Run by script name or use the ID of a newly saved script.");
+        var script = readScript(saved == null ? name(args) : saved.name());
+        var expected = AnalysisResults.string(args, "revision", saved == null ? null : saved.revision());
+        if (expected != null && !expected.equals(script.revision()))
+            throw new IllegalArgumentException("The script on disk changed. Read the current revision before running.");
+        var selection = Inputs.parse(args);
+        var running = new Status(id == null ? newId() : id, script.name(), "running", script.revision());
+        window.startMcpRun(script.source(), script.name(), selection, (state, results, messages) -> {
+            if (!closed) {
+                var done = remember(new Status(running.request_id(), script.name(), state, script.revision()));
+                output = new Completed(done, results, messages);
+                window.mcpEvent(script.name() + " · " + state + (results == null ? "" : " · " + results.items().size() + " result items"));
+            }
+        });
+        window.mcpEvent("Started " + script.name() + (selection.sources().isEmpty() ? "" : " · " + String.join(", ", selection.sources())));
+        return remember(running);
     }
 
-    void started(Request request) {
-        if (pending == request) {
-            pending = null;
-            remember(request, "running");
-        }
+    private Status status(String id) {
+        var result = history.get(id);
+        if (result == null)
+            throw new IllegalArgumentException("The request ID was not found in this Local MCP session.");
+        return result;
     }
 
-    void finished(Request request, String status) {
-        if (!closed && history.containsKey(request.request_id()))
-            remember(request, status);
-    }
-
-    private Status remember(Request request, String state) {
-        var status = new Status(request.request_id(), request.name(), state);
-        history.put(request.request_id(), status);
+    private Status remember(Status status) {
+        history.put(status.request_id(), status);
         if (history.size() > HISTORY_LIMIT)
             history.remove(history.keySet().iterator().next());
-        changed.run();
         return status;
     }
 
-    private Script checkRevision(String name, String expected) throws IOException {
-        if (!Files.exists(path(name), LinkOption.NOFOLLOW_LINKS)) {
-            if (expected != null)
-                throw new IllegalArgumentException("This script was removed. Refresh the project script list.");
-            return null;
-        }
-        if (expected == null)
-            throw new IllegalArgumentException("This script already exists. Read it and supply its revision.");
-        var current = readScript(name);
-        if (!current.revision().equals(expected))
-            throw new IllegalArgumentException("This script changed on disk. Read the latest revision and submit a new proposal.");
-        return current;
+    void clearResults() {
+        output = null;
     }
 
-    private void requireIdleSlot() {
-        if (pending != null)
-            throw new IllegalStateException("QuPath already has a pending MCP request. Review or decline it first.");
+    private JsonElement results(String id) {
+        var result = GSON.toJsonTree(status(id)).getAsJsonObject();
+        boolean available = output != null && output.status().request_id().equals(id);
+        result.addProperty("output_available", available);
+        if (available)
+            McpResults.describe(result, output.results(), output.messages());
+        return result;
+    }
+
+    private JsonObject readResult(JsonObject args) throws Exception {
+        var id = required(args, "request_id");
+        int index = AnalysisResults.integer(args, "item", 0);
+        var item = onFx(() -> {
+            requireOpen();
+            if (output == null || !output.status().request_id().equals(id) || output.results() == null)
+                throw new IllegalArgumentException("Run output is no longer available. Run the script again.");
+            var items = output.results().items();
+            if (index < 1 || index > items.size())
+                throw new IllegalArgumentException("Use an item number from get_results.");
+            return items.get(index - 1);
+        });
+        var value = McpResults.read(item, args);
+        onFx(() -> {
+            requireOpen();
+            if (output == null || !output.status().request_id().equals(id))
+                throw new IllegalArgumentException("Run output was replaced. Run the script again.");
+            return null;
+        });
+        return value;
+    }
+
+    private void log(String message) {
+        Platform.runLater(() -> { if (!closed) window.mcpEvent(message); });
     }
 
     private void requireOpen() {
@@ -261,18 +255,26 @@ final class McpSession implements AutoCloseable {
         return directory.resolve(name);
     }
 
-    private static String name(JsonObject arguments) {
-        var name = required(arguments, "name");
-        if (!SCRIPT_NAME.matcher(name).matches() || DEVICE_NAME.matcher(name).matches())
+    private static String name(JsonObject args) {
+        var name = required(args, "name");
+        if (!validName(name))
             throw new IllegalArgumentException("Use a simple .py filename in the project's pythonscripts folder.");
         return name;
     }
 
-    private static String required(JsonObject arguments, String key) {
-        var value = AnalysisResults.string(arguments, key, "");
+    private static boolean validName(String name) {
+        return SCRIPT_NAME.matcher(name).matches() && !DEVICE_NAME.matcher(name).matches();
+    }
+
+    private static String required(JsonObject args, String key) {
+        var value = AnalysisResults.string(args, key, "");
         if (value.isBlank())
             throw new IllegalArgumentException("Provide " + key + ".");
         return value;
+    }
+
+    private static String newId() {
+        return UUID.randomUUID().toString();
     }
 
     private static String revision(String source) {
@@ -302,14 +304,40 @@ final class McpSession implements AutoCloseable {
     public void close() {
         if (!closed) {
             closed = true;
-            pending = null;
+            output = null;
             history.clear();
             bridge.close();
         }
     }
 
-    record Request(String request_id, String name, String source, String original, String expectedRevision,
-                   boolean proposal, boolean runRequested) {}
+    record Inputs(List<String> sources, Boolean selectedOnly) {
+        static Inputs parse(JsonObject args) {
+            var sources = new LinkedHashSet<String>();
+            for (var item : AnalysisResults.array(args, "sources")) {
+                if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()
+                        || !List.of("annotations", "detections", "file").contains(item.getAsString()))
+                    throw new IllegalArgumentException("Choose annotations, detections, or file as the input sources.");
+                sources.add(item.getAsString());
+            }
+            if (sources.contains("file") && sources.size() > 1)
+                throw new IllegalArgumentException("Use file on its own or select live measurement sources.");
+            var selected = args.get("selected_only");
+            if (selected != null && (!selected.isJsonPrimitive() || !selected.getAsJsonPrimitive().isBoolean()))
+                throw new IllegalArgumentException("selected_only must be true or false.");
+            return new Inputs(List.copyOf(sources), selected == null ? null : selected.getAsBoolean());
+        }
+    }
+
     private record Script(String name, String source, String revision) {}
-    record Status(String request_id, String name, String status) {}
+    private record Status(String request_id, String name, String status, String revision) {}
+    private record Completed(Status status, AnalysisResults results, String messages) {}
+
+    private static final String CONTRACT = """
+            Use Python and the column names returned here verbatim. Read the JSON request path from sys.argv[1].
+            For each requested source, read its relative path from request["sources"] with its delimiter and encoding.
+            Resolve paths relative to the request's parent. Print text or write CSV/TSV and Matplotlib PNG into output/.
+            output/results.json v1 supports kind table, plot, image (PNG), and qupath_image (QuPath-rendered crop).
+            Use source and object_id_column on table items to link rows to an object. QuPath image overlays use
+            source, object_id, mode (outline or fill), and color. See the CI Analysis contract for the full schema.
+            """;
 }

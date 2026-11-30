@@ -478,7 +478,7 @@ time.sleep(60)
         assert Clipboard.systemClipboard.string.contains('ci-analysis-mcp.py')
         buttons.find { it.text == 'Copy Claude Code Setup' }.fire()
         assert Clipboard.systemClipboard.string.startsWith('claude mcp add --transport stdio --scope local qupath-ci-analysis -- ')
-        buttons.find { it.text == 'Close' }.fire()
+        assert mcpSettings.modality == javafx.stage.Modality.NONE
     }
 
     def client = new ProcessBuilder(System.getenv('QUPATH_FULL_PYTHON'), '-u',
@@ -505,16 +505,22 @@ time.sleep(60)
             assert result.id == id && result.error == null : result
             result.result
         }
+        def call = { String toolName, Map arguments ->
+            rpc('tools/call', [name: toolName, arguments: arguments])
+        }
         def tool = { String toolName, Map arguments, boolean expectError = false ->
-            def result = rpc('tools/call', [name: toolName, arguments: arguments])
-            assert (result.isError ?: false) == expectError : result
+            def result = call(toolName, arguments)
+            assert (result.isError ?: false) == expectError : result.content[0].text
             expectError ? result.content[0].text : gson.fromJson(result.content[0].text, Map)
         }
-        def review = {
-            onFx { control('analysis-mcp-review').fire() }
-            waitFor('MCP request review dialog') { findStage('Review MCP Request') }
+        def expectPicture = { Map result, Map imageItem ->
+            def response = call('read_result', [request_id: result.request_id, item: imageItem.item.intValue()])
+            assert !response.isError : response.content[0].text
+            def preview = response.content.find { it.type == 'image' }
+            assert preview.mimeType == 'image/png'
+            def picture = ImageIO.read(new ByteArrayInputStream(Base64.decoder.decode(preview.data)))
+            assert picture.width > 0 && picture.height > 0 && Math.max(picture.width, picture.height) <= 560
         }
-        def click = { Stage dialog, String id -> onFx { dialog.scene.lookup('#' + id).fire() } }
 
         def hello = rpc('initialize', [protocolVersion: '2025-06-18', capabilities: [:],
                 clientInfo: [name: 'standalone-smoke', version: '1']])
@@ -522,82 +528,112 @@ time.sleep(60)
         assert hello.serverInfo.name == 'qupath-ci-analysis'
         send([method: 'notifications/initialized'])
         assert rpc('tools/list', [:]).tools*.name.containsAll(['get_context', 'list_scripts', 'read_script',
-                'propose_script', 'request_run', 'get_status'])
+                'write_script', 'request_run', 'get_status', 'get_results', 'read_result'])
         def context = tool('get_context', [:])
         assert context.sources.file.columns.contains('Marker µm')
         assert !context.toString().contains('Field 01')
+        assert context.script_contract.contains('sys.argv[1]')
+        assert tool('get_context', [sources: ['annotations'], selected_only: false]).sources.annotations.columns.contains('Marker µm')
         assert tool('list_scripts', [:]).scripts.contains('example.py')
         assert tool('read_script', [name: '../example.py'], true).contains('simple .py filename')
 
-        def draft = scripts.resolve('mcp-example.py')
-        def proposed = "print('MCP confirmed without running the editor')\n"
-        def create = tool('propose_script', [name: draft.fileName.toString(), source: proposed])
-        assert create.status == 'awaiting_review'
-        assert !Files.exists(draft)
-        assert tool('request_run', [request_id: create.request_id]).status == 'awaiting_confirmation'
-        onFx { assert !control('analysis-run').disabled && !log().contains('MCP confirmed') }
-        def firstReview = review()
-        onFx {
-            assert firstReview.scene.lookup('#analysis-mcp-review-source').text == proposed
-            assert !firstReview.scene.lookup('#analysis-mcp-review-source').editable
-            assert !firstReview.scene.lookup('#analysis-mcp-confirm').defaultButton
-            ImageIO.write(SwingFXUtils.fromFXImage(firstReview.scene.root.snapshot(null, null), null),
-                    'PNG', work.resolve('mcp-review.png').toFile())
-        }
-        click(firstReview, 'analysis-mcp-save')
-        assert Files.readString(draft) == proposed
-        assert tool('get_status', [request_id: create.request_id]).status == 'awaiting_confirmation'
-        onFx { assert !control('analysis-run').disabled && !log().contains('MCP confirmed') }
-        click(firstReview, 'analysis-mcp-confirm')
+        def exampleSource = Files.readString(Path.of(System.getenv('CI_ANALYSIS_OUTPUT_EXAMPLE')))
+        def draft = scripts.resolve('ci-analysis-output-test.py')
+        def created = tool('write_script', [name: draft.fileName.toString(), source: exampleSource])
+        assert created.status == 'saved' && Files.readString(draft).contains('QuPath image with object overlays')
+        def updated = tool('write_script', [name: created.name, revision: created.revision,
+                source: exampleSource + '\n# MCP revision test\n'])
+        assert updated.status == 'saved' && updated.revision != created.revision
+        assert tool('write_script', [name: created.name, revision: created.revision,
+                source: 'print("stale edit")'], true).contains('changed')
+        assert Files.readString(draft).contains('MCP revision test')
+        def run = tool('request_run', [request_id: updated.request_id, sources: ['annotations'], selected_only: false])
+        assert run.status == 'running'
         finished()
-        onFx { assert log().contains('MCP confirmed without running the editor') : log() }
-        assert tool('get_status', [request_id: create.request_id]).status == 'finished'
-
-        def current = tool('read_script', [name: draft.fileName.toString()])
-        def stale = tool('propose_script', [name: current.name, revision: current.revision,
-                source: "print('stale edit')"])
-        def editReview = review()
-        Files.writeString(draft, "print('external edit')")
-        click(editReview, 'analysis-mcp-save')
-        onFx { assert editReview.scene.lookup('#analysis-mcp-review-status').text.contains('changed on disk') }
-        assert Files.readString(draft) == "print('external edit')"
-        click(editReview, 'analysis-mcp-decline')
-        assert tool('get_status', [request_id: stale.request_id]).status == 'declined'
-
-        current = tool('read_script', [name: draft.fileName.toString()])
-        def update = tool('propose_script', [name: current.name, revision: current.revision,
-                source: "print('accepted edit')"])
-        def updateReview = review()
-        click(updateReview, 'analysis-mcp-save')
-        assert tool('get_status', [request_id: update.request_id]).status == 'saved'
-        assert Files.readString(draft) == "print('accepted edit')"
-        onFx { assert !log().contains('accepted edit') }
-
-        def run = tool('request_run', [name: current.name])
-        def runReview = review()
+        def mcpResults = tool('get_results', [request_id: run.request_id])
+        assert mcpResults.status == 'finished' && mcpResults.text.contains('CI Analysis output test')
+        assert mcpResults.items*.kind == ['table', 'plot', 'image', 'image']
+        assert mcpResults.items.every { !it.error }
+        def rows = tool('read_result', [request_id: run.request_id, item: 1, limit: 1])
+        assert rows.columns.contains('Object ID') && rows.rows.size() == 1
+        mcpResults.items.tail().each { expectPicture(mcpResults, it) }
+        assert tool('get_status', [request_id: run.request_id]).status == 'finished'
         onFx {
-            def source = control('analysis-input-mode')
-            source.value = source.items.find { it.toString() == 'Current Image' }
+            assert mcpSettings.showing
+            assert mcpSettings.modality == javafx.stage.Modality.NONE
+            assert !stage.scene.root.disabled
+            assert findStage('Review MCP Request') == null
+            def logText = mcpSettings.scene.lookup('#analysis-mcp-log').text
+            assert logText.contains('Saved ci-analysis-output-test.py')
+            assert logText.contains('Started ci-analysis-output-test.py')
+            assert logText.contains('finished')
+            assert logText.contains('read_result')
+            ImageIO.write(SwingFXUtils.fromFXImage(mcpSettings.scene.root.snapshot(null, null), null),
+                    'PNG', work.resolve('mcp-activity.png').toFile())
         }
-        click(runReview, 'analysis-mcp-confirm')
-        onFx {
-            assert runReview.scene.lookup('#analysis-mcp-review-status').text.contains('run input changed')
-            assert !control('analysis-run').disabled && !log().contains('accepted edit')
+
+        def invalid = tool('write_script', [name: 'failure-example.py', source: 'raise RuntimeError("MCP test error")'])
+        def failedRun = tool('request_run', [request_id: invalid.request_id, sources: ['annotations'], selected_only: false])
+        finished()
+        def failure = tool('get_results', [request_id: failedRun.request_id])
+        assert failure.status == 'failed' && failure.text.contains('RuntimeError: MCP test error')
+        assert tool('get_results', [request_id: run.request_id]).output_available == false
+
+        def realProjectFile = System.getenv('CI_ANALYSIS_SMOKE_PROJECT_COPY')
+        if (realProjectFile) {
+            def actual = qupath.lib.projects.ProjectIO.loadProject(Path.of(realProjectFile).toUri(), BufferedImage.class)
+            def entry = actual.imageList.first()
+            def actualImage = entry.readImageData()
+            onFx {
+                gui.allViewers.each { it.imageData?.setChanged(false) }
+                gui.setProject(actual)
+                gui.viewer.setImageData(actualImage)
+            }
+            assert !Files.exists(descriptor)
+            assert tool('list_scripts', [:], true).contains('enable Local MCP')
+            onFx { mcpSettings.scene.lookup('#analysis-mcp-toggle').fire() }
+            def actualContext = tool('get_context', [sources: ['annotations'], selected_only: false])
+            assert actualContext.sources.annotations.columns.count { it.startsWith('ROI:') && it.endsWith(': Mean') } == 2
+            def meanRun = tool('request_run', [name: 'annotation-mean-intensity.py', sources: ['annotations'], selected_only: false])
+            finished()
+            def mean = tool('get_results', [request_id: meanRun.request_id])
+            assert mean.status == 'finished' : mean.text
+            assert mean.items*.kind.toSet() == ['plot', 'table'].toSet()
+            assert mean.items.every { !it.error }
+            def meanTable = mean.items.find { it.kind == 'table' }
+            def meanRows = tool('read_result', [request_id: mean.request_id, item: meanTable.item.intValue()])
+            assert meanRows.rows.size() == 7
+            assert meanRows.rows.every { it[-1] && it[-2] }
+            expectPicture(mean, mean.items.find { it.kind == 'plot' })
+            def nativeOutput = field(field(window, 'output'), 'results')
+            for (def measurementItem : nativeOutput.items()) {
+                def suffix = measurementItem.kind().toString() == 'TABLE' ? '.csv' : '.png'
+                Files.copy(measurementItem.path(), work.resolve('real-annotation-mean-intensity' + suffix))
+            }
+            show('Plots')
+            waitFor('real project plot in GUI') { control('analysis-plots-image')?.image }
+            show('Tables')
+            waitFor('seven real annotation rows in GUI') { control('analysis-tables-table')?.items?.size() == 7 }
+            def full = tool('write_script', [name: draft.fileName.toString(), source: exampleSource])
+            def fullRun = tool('request_run', [request_id: full.request_id, sources: ['annotations'], selected_only: false])
+            finished()
+            def all = tool('get_results', [request_id: fullRun.request_id])
+            assert all.status == 'finished' && all.items*.kind == ['table', 'plot', 'image', 'image']
+            assert all.items.every { !it.error }
+            expectPicture(all, all.items.last())
+            println 'PASS: supplied project first image, original script plot and seven-row table, and all output types.'
         }
-        click(runReview, 'analysis-mcp-decline')
-        assert tool('get_status', [request_id: run.request_id]).status == 'declined'
 
         def secondFolder = Files.createDirectory(work.resolve('Other MCP Project'))
         def secondProject = Projects.createProject(secondFolder.toFile(), BufferedImage.class)
         secondProject.syncChanges()
         onFx {
-            // The image belongs to the disposable test project.
             gui.allViewers.each { it.imageData?.setChanged(false) }
             gui.setProject(secondProject)
         }
         assert !Files.exists(descriptor)
         assert tool('list_scripts', [:], true).contains('enable Local MCP')
-        println 'PASS: stdio MCP proposal, revision-checked edit, confirmed run, stale input refusal, and project revocation.'
+        println 'PASS: modeless MCP log, automatic save and run, result inspection, and project revocation.'
     } finally {
         client.destroyForcibly()
         client.waitFor(5, TimeUnit.SECONDS)

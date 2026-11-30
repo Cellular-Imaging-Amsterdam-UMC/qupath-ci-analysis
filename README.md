@@ -8,7 +8,7 @@ annotation and detection overlays.
 ## Install
 
 Use QuPath 0.7.0 and enable the extension by copying
-`qupath-ci-analysis-0.2.0.jar` into your QuPath extensions directory. Keep one
+`qupath-ci-analysis-0.3.0.jar` into your QuPath extensions directory. Keep one
 CI Analysis JAR in that directory.
 Restart QuPath and choose **Extensions → CI Analysis → Open Analysis…**.
 
@@ -54,24 +54,31 @@ Python scripts execute with the current user's permissions.
    paste the command into PowerShell on Windows or a terminal on macOS/Linux. Run the Claude Code
    command from the directory where you want its local client configuration. The command registers
    a standard stdio MCP server. [Codex MCP](https://developers.openai.com/codex/mcp) · [Claude Code MCP](https://code.claude.com/docs/en/mcp)
-3. Ask the client to read or propose a script. Open **Review MCP Request…** in CI Analysis to inspect
-   the proposal. **Save Script** writes a proposal to `pythonscripts/`. For a run request, **Confirm Run**
-   executes the reviewed copy on the displayed input. You can save a proposal and run it separately.
+3. Ask the client to save, run, and inspect a script. Enabling Local MCP authorizes
+   those actions for the active project. **MCP Activity** records saves, runs, result reads,
+   and errors in a separate window that can stay open while you work in QuPath.
 
-| MCP tool | What it returns or requests |
+| MCP tool | What it returns or does |
 | --- | --- |
-| `get_context` | Input source types and column names or types, plus the script contract version. |
+| `get_context` | The CI Analysis script contract and exact column names. |
 | `list_scripts`, `read_script` | Saved Python filenames and, for one script, its source and revision. |
-| `propose_script` | A new Python file or an edit awaiting review. Pass the revision from `read_script` for an edit. |
-| `request_run` | A QuPath confirmation request for a proposal's `request_id` or a saved script's `name`. |
-| `get_status` | The state of a proposal or run by `request_id`. Inspect results in QuPath. |
+| `write_script` | Saves a new script or an edit in `pythonscripts/`. Use the revision from `read_script` for an edit. |
+| `request_run` | Starts a saved script by `name` or the `request_id` from `write_script`. |
+| `get_status` | Returns the state of a run by `request_id`. |
+| `get_results`, `read_result` | Read the latest MCP run's text, page through a table, or view a PNG preview of a plot or image. |
+
+`get_context` and `request_run` accept `sources` and `selected_only`. For example,
+use `{"sources":["annotations"],"selected_only":false}` to select all annotations
+in the current image. Omitting the arguments uses the settings in CI Analysis.
+Replacing the current run replaces the results available via MCP. Save an output
+in QuPath to keep it.
 
 The adapter uses Python's standard library and a loopback connection to QuPath.
-QuPath starts the session on demand and ends it when you disable Local MCP,
-switch projects, or close CI Analysis. Enable it again for a new project or
-session. Client registration can be reused. Column context contains schema
-metadata. The only project files exposed to the client are the scripts in
-`pythonscripts/`.
+Disabling Local MCP, switching projects, or closing CI Analysis ends the session.
+Switching projects also stops an active MCP run. After upgrading, enable Local MCP
+and reconnect the client to load the updated tools. The existing client registration
+can be reused. Use the [all-output example](examples/ci-analysis-output-test.py) to
+try text, a table, a plot, a Python image, and an overlay on the active QuPath image.
 
 ## Build and verify
 
@@ -98,7 +105,8 @@ its previous contents.
   -Image "C:\path\to\test-image.ome.tif" -Isolated
 ```
 
-The test exercises the actual stdio adapter against QuPath, including proposal
-review, revision checks, run confirmation, and invalidation when the project changes.
+The test exercises the stdio adapter against QuPath, including the modeless
+activity log, automatic save and run, revision checks, all result types, and
+session cleanup when a project changes.
 
 See [the development plan](PLAN.md) for the runtime and workflow decisions.

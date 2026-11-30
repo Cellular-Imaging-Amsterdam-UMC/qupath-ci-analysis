@@ -149,13 +149,17 @@ final class AnalysisInput implements AutoCloseable {
     }
 
     Map<String, List<String>> schema() throws IOException {
+        return schema(true);
+    }
+
+    Map<String, List<String>> schema(boolean includeTypes) throws IOException {
         if (file != null)
             return Map.of("file", DelimitedText.inspect(file, separator).columns());
         var schema = new LinkedHashMap<String, List<String>>();
         for (var table : tables) {
             var model = model(table);
             schema.put(table.source(), columns(model).stream()
-                    .map(column -> column + (model.isNumericMeasurement(column) ? " (numeric)" : " (text)"))
+                    .map(column -> includeTypes ? column + (model.isNumericMeasurement(column) ? " (numeric)" : " (text)") : column)
                     .toList());
         }
         return schema;

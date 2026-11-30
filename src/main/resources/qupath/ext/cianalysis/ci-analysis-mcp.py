@@ -10,9 +10,14 @@ from pathlib import Path
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_FRAME = 2 * 1024 * 1024
-TOOL_NAMES = ("get_context", "list_scripts", "read_script", "propose_script", "request_run", "get_status")
 NAME = {"type": "string", "description": "A .py filename from the active project's pythonscripts directory."}
 REQUEST_ID = {"type": "string", "description": "A request ID returned by QuPath."}
+SOURCES = {
+    "sources": {"type": "array", "items": {"enum": ["annotations", "detections", "file"]},
+                "description": "Omit to use the CI Analysis input settings. Use file by itself."},
+    "selected_only": {"type": "boolean", "description": "For live measurements, true limits the run to selected objects."},
+}
+REVISION = {"type": "string", "description": "Revision from read_script or write_script."}
 
 
 def tool(name, description, properties=None, required=(), read_only=True):
@@ -26,18 +31,26 @@ def tool(name, description, properties=None, required=(), read_only=True):
 
 
 TOOLS = [
-    tool("get_context", "Get the CI Analysis input mode, scope, column schema, and script contract version."),
+    tool("get_context", "Read the QuPath CI Analysis script contract and exact columns for the requested measurement sources.", SOURCES),
     tool("list_scripts", "List Python scripts in the active QuPath project's pythonscripts directory."),
     tool("read_script", "Read a project Python script and its revision.", {"name": NAME}, ("name",)),
-    tool("propose_script", "Propose a new or edited script for the user to review and save in QuPath.",
+    tool("write_script", "Save a new or edited Python script in the active QuPath project.",
          {"name": NAME, "source": {"type": "string", "description": "The full Python script."},
-          "revision": {"type": "string", "description": "Revision from read_script. Omit for a new file."}},
+          "revision": REVISION},
          ("name", "source"), read_only=False),
-    tool("request_run", "Ask the user to review and confirm a Python run in QuPath. Supply either a proposal request_id or a saved script name.",
-         {"request_id": REQUEST_ID, "name": NAME}, read_only=False),
-    tool("get_status", "Check whether a proposal or run is awaiting confirmation, saved, declined, running, finished, failed, or stopped.",
+    tool("request_run", "Start a saved Python script immediately in the QuPath project while Local MCP is enabled. Supply either a saved script name or the request_id from write_script.",
+         {"request_id": REQUEST_ID, "name": NAME, "revision": REVISION, **SOURCES}, read_only=False),
+    tool("get_status", "Check whether a script is saved or a run is running, finished, failed, or stopped.",
          {"request_id": REQUEST_ID}, ("request_id",)),
+    tool("get_results", "Inspect text output and list the table, plot, and image results of the current MCP run.",
+         {"request_id": REQUEST_ID}, ("request_id",)),
+    tool("read_result", "Read a table page or view a PNG preview of a plot or image. Use the item number from get_results.",
+         {"request_id": REQUEST_ID, "item": {"type": "integer", "minimum": 1},
+          "offset": {"type": "integer", "minimum": 0, "description": "Table row offset."},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Number of table rows."}},
+         ("request_id", "item")),
 ]
+TOOL_NAMES = {entry["name"] for entry in TOOLS} | {"propose_script"}
 
 
 def receive(connection, size):
@@ -82,8 +95,14 @@ def dispatch(method, params, session):
         return {
             "protocolVersion": requested if requested in VERSIONS else VERSIONS[0],
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "qupath-ci-analysis", "version": "0.2.0"},
-            "instructions": "Use read_script before proposing an edit. QuPath reviews proposals and confirms runs. Check get_status for user and run decisions.",
+            "serverInfo": {"name": "qupath-ci-analysis", "version": "0.3.0"},
+            "instructions": (
+                "Use get_context for the QuPath CI Analysis script contract and exact column names. "
+                "The built-in contract covers QuPath annotation and detection tables. "
+                "The CI Segmentation database skill applies to CI Segmentation DuckDB and SQLite exports. "
+                "Use read_script for an existing revision, then write_script, request_run, "
+                "get_status, get_results, and read_result to save, run, and inspect the output."
+            ),
         }
     if method == "ping":
         return {}
@@ -98,7 +117,11 @@ def dispatch(method, params, session):
         if "error" in reply:
             return {"isError": True, "content": [{"type": "text", "text": reply["error"]}]}
         value = reply["result"]
-        return {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}]}
+        picture = value.pop("image_data", None) if name == "read_result" else None
+        content = [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}]
+        if picture is not None:
+            content.append({"type": "image", "data": picture, "mimeType": "image/png"})
+        return {"content": content}
     raise LookupError("Method not found.")
 
 

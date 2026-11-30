@@ -29,11 +29,6 @@
 .ci-analysis .analysis-source {
     -fx-padding: 10 13;
 }
-.ci-analysis .analysis-mcp-banner {
-    -fx-background-color: -analysis-surface;
-    -fx-border-color: transparent transparent -analysis-edge transparent;
-    -fx-padding: 6 13;
-}
 .ci-analysis .analysis-pane {
     -fx-padding: 10 12 12 12;
 }

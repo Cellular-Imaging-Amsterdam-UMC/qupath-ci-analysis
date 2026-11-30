@@ -188,6 +188,10 @@ final class PythonJob {
         if (stableLog)
             return null;
         stableLog = true;
+        return logText();
+    }
+
+    synchronized String logText() {
         return logTrimmed ? "[Earlier output omitted]" + System.lineSeparator() + log : log.toString();
     }
 
