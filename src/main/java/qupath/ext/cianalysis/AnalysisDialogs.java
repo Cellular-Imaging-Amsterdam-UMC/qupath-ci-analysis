@@ -28,24 +28,16 @@ final class AnalysisDialogs {
                  boolean annotations, boolean detections);
     }
 
-    static void batch(Stage stage, java.util.List<qupath.lib.projects.ProjectImageEntry<java.awt.image.BufferedImage>> images,
+    static void batch(qupath.lib.gui.QuPathGUI gui, Stage stage, java.util.List<qupath.lib.projects.ProjectImageEntry<java.awt.image.BufferedImage>> images,
                       boolean annotations, boolean detections, BatchSelection action) {
-        var dialog = new Dialog<ButtonType>();
+        var dialog = CiUi.<ButtonType>dialog();
         dialog.setTitle("Run on Selected Images");
         dialog.initOwner(stage);
         dialog.setResizable(true);
-        var entries = new javafx.scene.control.ListView<qupath.lib.projects.ProjectImageEntry<java.awt.image.BufferedImage>>(
-                javafx.collections.FXCollections.observableArrayList(images));
+        var entries = qupath.lib.gui.dialogs.ProjectDialogs.createImageChoicePane(gui, images, java.util.List.of(),
+                "Move images to the right to include them in the batch.");
         entries.setId("analysis-batch-images");
-        entries.getSelectionModel().setSelectionMode(javafx.scene.control.SelectionMode.MULTIPLE);
-        entries.setPrefSize(580, 280);
-        entries.setCellFactory(list -> new javafx.scene.control.ListCell<>() {
-            @Override
-            protected void updateItem(qupath.lib.projects.ProjectImageEntry<java.awt.image.BufferedImage> entry, boolean empty) {
-                super.updateItem(entry, empty);
-                setText(empty || entry == null ? null : entry.getImageName() + " [" + entry.getID() + "]");
-            }
-        });
+        entries.setPrefSize(620, 310);
         var useAnnotations = new CheckBox("Annotations");
         useAnnotations.setSelected(annotations);
         var useDetections = new CheckBox("Detections");
@@ -54,21 +46,21 @@ final class AnalysisDialogs {
         dialog.getDialogPane().getButtonTypes().addAll(run, ButtonType.CANCEL);
         var runControl = dialog.getDialogPane().lookupButton(run);
         runControl.setId("analysis-batch-confirm");
-        runControl.disableProperty().bind(javafx.beans.binding.Bindings.isEmpty(entries.getSelectionModel().getSelectedItems())
+        runControl.disableProperty().bind(javafx.beans.binding.Bindings.isEmpty(entries.getTargetItems())
                 .or(useAnnotations.selectedProperty().not().and(useDetections.selectedProperty().not())));
         dialog.getDialogPane().setContent(new VBox(10,
                 new Label("Choose project images. The script runs once per image on its saved measurements."),
                 new HBox(10, useAnnotations, useDetections), entries));
         dialog.setResultConverter(choice -> {
             if (choice == run)
-                action.run(java.util.List.copyOf(entries.getSelectionModel().getSelectedItems()),
+                action.run(java.util.List.copyOf(entries.getTargetItems()),
                         useAnnotations.isSelected(), useDetections.isSelected());
             return choice;
         });
         dialog.show();
     }
     static void preview(Stage stage, InputSource capture) {
-        var dialog = new Dialog<Void>();
+        var dialog = CiUi.<Void>dialog();
         dialog.setTitle("Input Preview");
         dialog.initOwner(stage);
         dialog.initModality(javafx.stage.Modality.NONE);
@@ -122,7 +114,7 @@ final class AnalysisDialogs {
         var python = new TextField(preference.get());
         python.setPromptText("Use the Standalone Full interpreter");
         python.setId("analysis-python-path");
-        var browse = new Button("Browse…");
+        var browse = CiUi.button("Browse…");
         browse.setOnAction(event -> {
             var chooser = new FileChooser();
             chooser.setTitle("Choose a Python Executable");
@@ -133,7 +125,7 @@ final class AnalysisDialogs {
         HBox.setHgrow(python, Priority.ALWAYS);
         var row = new HBox(8, python, browse);
         row.setAlignment(Pos.CENTER_LEFT);
-        var test = new Button("Test Python");
+        var test = CiUi.button("Test Python");
         var info = new Label("Leave the path empty to use the interpreter supplied by the Standalone Full launcher.");
         info.setWrapText(true);
         info.setId("analysis-python-status");
@@ -190,7 +182,7 @@ final class AnalysisDialogs {
     }
 
     private static Dialog<ButtonType> dialog(Stage owner, String title) {
-        var dialog = new Dialog<ButtonType>();
+        var dialog = CiUi.<ButtonType>dialog();
         dialog.initOwner(owner);
         dialog.setTitle(title);
         dialog.setResizable(true);

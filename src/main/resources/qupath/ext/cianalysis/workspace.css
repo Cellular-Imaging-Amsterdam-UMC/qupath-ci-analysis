@@ -173,3 +173,4 @@
 .analysis-ai-help .analysis-ai-feedback {
     -fx-text-fill: -ai-ink;
 }
+.analysis-execution { -fx-padding: 8 12 10 12; -fx-alignment: center-right; }

@@ -292,7 +292,7 @@ final class AiHelpDialog {
     }
 
     private static Button button(String text, String id) {
-        var button = new Button(text);
+        var button = CiUi.button(text);
         button.setId(id);
         button.setMinWidth(Region.USE_PREF_SIZE);
         button.getStyleClass().add("analysis-ai-button");

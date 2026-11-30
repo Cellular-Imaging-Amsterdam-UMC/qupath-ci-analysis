@@ -50,9 +50,9 @@ final class OutputPane extends VBox {
     private final Consumer<String> status;
     private final Label context = new Label("Run a script to see its results.");
     private final TextArea text = new TextArea();
-    private final Button saveText = new Button("Save…");
-    private final Button copyText = new Button("Copy");
-    private final Button archive = new Button("Save Run…");
+    private final Button saveText = CiUi.button("Save…");
+    private final Button copyText = CiUi.button("Copy");
+    private final Button archive = CiUi.button("Save Run…");
     private final Tab textTab;
     private final TabPane tabs;
     private final ResultView tables;
@@ -163,7 +163,7 @@ final class OutputPane extends VBox {
         var current = results;
         if (current == null)
             return;
-        var dialog = new Dialog<ButtonType>();
+        var dialog = CiUi.<ButtonType>dialog();
         dialog.setTitle("Save Analysis Run");
         dialog.initOwner(stage);
         dialog.setResizable(true);
@@ -259,11 +259,11 @@ final class OutputPane extends VBox {
         private final AnalysisResults.Kind kind;
         private final Label info = new Label();
         private final StackPane body = new StackPane();
-        private final Button save = new Button("Save…");
-        private final Button copy = new Button("Copy");
-        private final Button navigate = new Button("Show in Viewer");
+        private final Button save = CiUi.button("Save…");
+        private final Button copy = CiUi.button("Copy");
+        private final Button navigate = CiUi.button("Show in Viewer");
         private final CheckBox interactive = new CheckBox("Interactive");
-        private final MenuButton svgMenu = new MenuButton("SVG");
+        private final MenuButton svgMenu = CiUi.menu("SVG");
         private final TableView<List<String>> table = new TableView<>();
         private final ImageView imageView = new ImageView();
         private TablePreview preview;

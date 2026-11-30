@@ -493,7 +493,7 @@ print("BOM measurement file passed")
         ai.scene.root.layout()
         for (def id : ['analysis-ai-setup', 'analysis-ai-copy-prompt', 'analysis-ai-download', 'analysis-ai-close']) {
             def button = ai.scene.lookup('#' + id)
-            assert button.lookup('.text').text == button.text : button.text
+            assert button.lookupAll('.text').any { it.text == button.text } && button.graphic != null : button.text
         }
     }
     onFx {
@@ -754,8 +754,8 @@ time.sleep(60)
         def batchPicker = waitFor('batch image picker') { findStage('Run on Selected Images') }
         onFx {
             def list = batchPicker.scene.lookup('#analysis-batch-images')
-            assert list.items.size() >= 2
-            list.selectionModel.selectIndices(0, 1)
+            assert list.sourceItems.size() >= 2
+            list.targetItems.setAll(list.sourceItems.take(2))
             batchPicker.scene.lookup('#analysis-batch-confirm').fire()
         }
         finished()

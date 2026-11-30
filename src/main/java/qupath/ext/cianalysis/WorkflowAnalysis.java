@@ -1,10 +1,6 @@
 package qupath.ext.cianalysis;
 
 import com.google.gson.*;
-import javafx.scene.control.*;
-import javafx.scene.layout.VBox;
-import javafx.stage.FileChooser;
-import org.fxmisc.flowless.VirtualizedScrollPane;
 import qupath.lib.gui.QuPathGUI;
 import qupath.lib.images.ImageData;
 import qupath.lib.projects.Project;
@@ -19,54 +15,7 @@ import java.util.function.*;
 
 public final class WorkflowAnalysis {
     public static JsonObject configure(QuPathGUI gui, ImageData<BufferedImage> sample, JsonObject old) throws IOException {
-        var dialog = new Dialog<JsonObject>();
-        dialog.initOwner(gui.getStage());
-        dialog.setTitle("CI Analysis · workflow settings");
-        var pane = dialog.getDialogPane();
-        pane.getStylesheets().add(WorkflowAnalysis.class.getResource("workspace.css").toExternalForm());
-        var editor = new PythonEditor();
-        try (var resource = AnalysisAssets.open("measurement-summary.py")) {
-            editor.load(AnalysisResults.string(old, "script", new String(resource.readAllBytes(), StandardCharsets.UTF_8)));
-        }
-        var annotations = new CheckBox("Annotations");
-        var detections = new CheckBox("Detections");
-        annotations.setSelected(old.has("annotations") && old.get("annotations").getAsBoolean());
-        detections.setSelected(!old.has("detections") || old.get("detections").getAsBoolean());
-        var python = new TextField(AnalysisResults.string(old, "python", ""));
-        python.setPromptText("Standalone Full Python");
-        var importScript = new Button("Import Python script…");
-        var message = new Label("One analysis runs over the combined tables from all input images.");
-        message.setWrapText(true);
-        importScript.setOnAction(event -> {
-            var chooser = new FileChooser();
-            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Python script", "*.py"));
-            var file = chooser.showOpenDialog(gui.getStage());
-            if (file != null) try {
-                if (Files.size(file.toPath()) > 512 * 1024) throw new IOException("Use a script up to 512 KiB.");
-                editor.load(Files.readString(file.toPath()));
-            } catch (IOException e) { message.setText(e.getMessage()); }
-        });
-        var scroll = new VirtualizedScrollPane<>(editor);
-        scroll.setPrefHeight(330);
-        var content = new VBox(8, message, new javafx.scene.layout.HBox(12, annotations, detections, importScript),
-                new Label("Python executable"), python, new Label("Analysis script"), scroll);
-        content.setPrefWidth(720);
-        pane.setContent(content);
-        var save = new ButtonType("Save step", ButtonBar.ButtonData.OK_DONE);
-        pane.getButtonTypes().addAll(save, ButtonType.CANCEL);
-        pane.lookupButton(save).disableProperty().bind(annotations.selectedProperty().not()
-                .and(detections.selectedProperty().not()).or(javafx.beans.binding.Bindings.createBooleanBinding(() -> editor.getText().isBlank(), editor.textProperty())));
-        dialog.setResizable(true);
-        dialog.setResultConverter(button -> {
-            if (button != save) return null;
-            var result = new JsonObject();
-            result.addProperty("annotations", annotations.isSelected());
-            result.addProperty("detections", detections.isSelected());
-            result.addProperty("python", python.getText().strip());
-            result.addProperty("script", editor.getText());
-            return result;
-        });
-        return dialog.showAndWait().orElse(null);
+        return AnalysisWindow.workflow(gui, sample, old);
     }
 
     public static List<ProjectImageEntry<BufferedImage>> run(QuPathGUI gui, Project<BufferedImage> project,

@@ -62,23 +62,26 @@ final class AnalysisWindow {
     private static final String STARTER = AnalysisAssets.text("measurement-summary.py");
     private static final StringProperty PYTHON = PathPrefs.createPersistentPreference("ciAnalysisPythonExecutable", "");
     private final QuPathGUI qupath;
+    private final boolean workflowMode;
+    private final StringProperty pythonSetting;
+    private com.google.gson.JsonObject workflowResult;
     private final Stage stage = new Stage();
     private final PythonEditor editor = new PythonEditor();
     private final Label scriptName = new Label();
     private final Label status = new Label();
     private final Label sourceInfo = new Label();
     private final Label fileName = new Label("No file chosen");
-    private final MenuButton scripts = new MenuButton("Project Scripts");
+    private final MenuButton scripts = CiUi.menu("Project Scripts");
     private final ComboBox<InputMode> source = new ComboBox<>();
     private final ComboBox<DelimitedText.Separator> separator = new ComboBox<>();
     private final CheckBox annotations = new CheckBox("Annotations");
     private final CheckBox detections = new CheckBox("Detections");
     private final CheckBox selected = new CheckBox("Selected Objects Only");
-    private final Button run = new Button("Run");
-    private final Button stop = new Button("Stop");
-    private final Button batch = new Button("Run on Selected Images…");
+    private final Button run = CiUi.button("Run");
+    private final Button stop = CiUi.button("Stop");
+    private final Button batch = CiUi.button("Run on Selected Images…");
     private final VBox inputs = new VBox(7);
-    private final Button mcpButton = new Button("Local MCP…");
+    private final Button mcpButton = CiUi.button("Local MCP…");
     private final ReadOnlyStringWrapper mcpStatus = new ReadOnlyStringWrapper();
     private final OutputPane output;
     private final Timeline pollLog;
@@ -108,10 +111,19 @@ final class AnalysisWindow {
     private boolean closed;
 
     AnalysisWindow(QuPathGUI qupath, Runnable onClosed) {
+        this(qupath, onClosed, null, null);
+    }
+
+    private AnalysisWindow(QuPathGUI qupath, Runnable onClosed, ImageData<BufferedImage> sample,
+                           com.google.gson.JsonObject workflowSettings) {
         this.qupath = qupath;
+        workflowMode = workflowSettings != null;
+        pythonSetting = workflowMode ? new javafx.beans.property.SimpleStringProperty(
+                AnalysisResults.string(workflowSettings, "python", PYTHON.get())) : PYTHON;
         output = new OutputPane(stage, qupath, files, this::message);
         stage.initOwner(qupath.getStage());
-        stage.setTitle(CIAnalysisExtension.NAME);
+        stage.setTitle(CIAnalysisExtension.NAME + (workflowMode ? " · Workflow settings" : ""));
+        if (workflowMode) stage.initModality(javafx.stage.Modality.WINDOW_MODAL);
         stage.setMinWidth(830);
         stage.setMinHeight(510);
         CIAnalysisExtension.Icon.apply(stage);
@@ -125,20 +137,25 @@ final class AnalysisWindow {
         var header = new HBox(9, CIAnalysisExtension.Icon.view(30), title, spacer,
                 mcpButton,
                 button("AI Help", "analysis-ai", this::showAiHelp),
-                button("Settings", "analysis-settings", () -> AnalysisDialogs.settings(stage, PYTHON)));
+                button("Settings", "analysis-settings", () -> AnalysisDialogs.settings(stage, pythonSetting)));
         header.getStyleClass().add("analysis-header");
         header.setAlignment(Pos.CENTER_LEFT);
 
         var body = new SplitPane(scriptPane(), output);
         body.setDividerPositions(0.48);
-        var root = new BorderPane(body, new VBox(header, inputPane(), new Separator()), null, status, null);
+        var sourcePane = inputPane();
+        var footer = new HBox(8, status, batch, stop, run);
+        HBox.setHgrow(status, Priority.ALWAYS);
+        footer.setAlignment(Pos.CENTER_RIGHT);
+        footer.getStyleClass().add("analysis-execution");
+        var root = new BorderPane(body, new VBox(header, sourcePane, new Separator()), null, footer, null);
         root.getStyleClass().add("ci-analysis");
         status.setId("analysis-status");
         status.setMaxWidth(Double.MAX_VALUE);
         status.getStyleClass().add("analysis-status");
         var scene = new Scene(root, 1140, 695);
         scene.getStylesheets().add(Objects.requireNonNull(AnalysisWindow.class.getResource("workspace.css")).toExternalForm());
-        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.S, KeyCombination.SHORTCUT_DOWN), () -> saveScript(false));
+        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.S, KeyCombination.SHORTCUT_DOWN), () -> { if (workflowMode) acceptWorkflow(); else saveScript(false); });
         stage.setScene(scene);
 
         var dark = PseudoClass.getPseudoClass("dark");
@@ -147,7 +164,7 @@ final class AnalysisWindow {
         QuPathStyleManager.selectedStyleProperty().addListener(styleListener);
         applyTheme.run();
         stage.setOnCloseRequest(event -> {
-            if (!canReplaceScript())
+            if (!workflowMode && !canReplaceScript())
                 event.consume();
         });
         stage.setOnHidden(event -> {
@@ -155,21 +172,49 @@ final class AnalysisWindow {
             onClosed.run();
         });
         refreshCounts.setOnFinished(event -> updateSource());
-        qupath.imageDataProperty().addListener(imageListener);
-        qupath.projectProperty().addListener(projectListener);
-        observeImage(qupath.getImageData());
-        loadScript(null, STARTER);
+        if (!workflowMode) {
+            qupath.imageDataProperty().addListener(imageListener);
+            qupath.projectProperty().addListener(projectListener);
+        }
+        observeImage(workflowMode ? sample : qupath.getImageData());
+        if (workflowMode) {
+            annotations.setSelected(workflowSettings.has("annotations") && workflowSettings.get("annotations").getAsBoolean());
+            detections.setSelected(!workflowSettings.has("detections") || workflowSettings.get("detections").getAsBoolean());
+            loadScript(null, AnalysisResults.string(workflowSettings, "script", STARTER));
+            message("One script runs over measurements from all images routed to this step.");
+        } else loadScript(null, STARTER);
         editor.textProperty().addListener((value, before, after) -> updateScriptName());
 
         pollLog = new Timeline(new KeyFrame(Duration.millis(200), event -> flushLog()));
         pollLog.setCycleCount(Timeline.INDEFINITE);
-        message("Ready");
+        if (!workflowMode) message("Ready");
+    }
+
+    static com.google.gson.JsonObject workflow(QuPathGUI gui, ImageData<BufferedImage> sample,
+                                              com.google.gson.JsonObject previous) {
+        var dialog = new AnalysisWindow(gui, () -> {}, sample, previous);
+        dialog.stage.showAndWait();
+        return dialog.workflowResult;
+    }
+
+    private void acceptWorkflow() {
+        if ((!annotations.isSelected() && !detections.isSelected()) || editor.getText().isBlank()) {
+            message("Choose an object source and enter a Python script.");
+            return;
+        }
+        var settings = new com.google.gson.JsonObject();
+        settings.addProperty("annotations", annotations.isSelected());
+        settings.addProperty("detections", detections.isSelected());
+        settings.addProperty("python", pythonSetting.get());
+        settings.addProperty("script", editor.getText());
+        workflowResult = settings;
+        stage.hide();
     }
 
     void show() {
         if (!stage.isShowing()) {
             stage.show();
-            refreshMcp();
+            if (!workflowMode) refreshMcp();
         }
         stage.toFront();
     }
@@ -186,6 +231,8 @@ final class AnalysisWindow {
                 button("Import…", "analysis-import", this::importScript),
                 button("Save", "analysis-script-save", () -> saveScript(false)),
                 button("Save As…", "analysis-script-save-as", () -> saveScript(true)));
+        if (workflowMode) tools.getChildren().removeIf(node -> "analysis-script-save".equals(node.getId())
+                || "analysis-script-save-as".equals(node.getId()));
         var code = new VirtualizedScrollPane<>(editor);
         VBox.setVgrow(code, Priority.ALWAYS);
         var panel = new VBox(8, label, scriptName, tools, code);
@@ -195,7 +242,7 @@ final class AnalysisWindow {
     }
 
     private MenuButton examples() {
-        var menu = new MenuButton("Start from Example");
+        var menu = CiUi.menu("Start from Example");
         menu.setId("analysis-examples");
         addExample(menu, "Mean intensity by annotation", "annotation-intensity.py");
         addExample(menu, "Counts by classification", "counts-by-class.py");
@@ -261,7 +308,24 @@ final class AnalysisWindow {
         HBox.setHgrow(spacer, Priority.ALWAYS);
         var row = new HBox(8, new Label("Input"), source,
                 button("Input Preview…", "analysis-input-preview", () -> AnalysisDialogs.preview(stage, () -> capture(false))),
-                spacer, batch, run, stop);
+                spacer);
+        if (workflowMode) {
+            source.setDisable(true);
+            selected.setVisible(false);
+            selected.setManaged(false);
+            batch.setVisible(false);
+            batch.setManaged(false);
+            run.setText("Save step");
+            run.setGraphic(null);
+            CiUi.decorate(run);
+            run.setOnAction(event -> acceptWorkflow());
+            stop.setText("Cancel");
+            stop.setGraphic(null);
+            CiUi.decorate(stop);
+            stop.setDisable(false);
+            stop.setOnAction(event -> stage.hide());
+            row.getChildren().removeIf(node -> "analysis-input-preview".equals(node.getId()));
+        }
         row.setAlignment(Pos.CENTER_LEFT);
         inputs.getStyleClass().add("analysis-source");
         inputs.getChildren().setAll(row, live, file, sourceInfo);
@@ -381,7 +445,7 @@ final class AnalysisWindow {
             message("Open a project with images first.");
             return;
         }
-        AnalysisDialogs.batch(stage, project.getImageList(), annotations.isSelected(), detections.isSelected(),
+        AnalysisDialogs.batch(qupath, stage, project.getImageList(), annotations.isSelected(), detections.isSelected(),
                 (images, useAnnotations, useDetections) -> {
                     try {
                         if (project != qupath.getProject())
@@ -649,7 +713,7 @@ final class AnalysisWindow {
 
 
     Path pythonInterpreter() throws IOException {
-        return PythonJob.interpreter(PYTHON.get());
+        return PythonJob.interpreter(pythonSetting.get());
     }
 
     ReadOnlyStringProperty mcpStatusProperty() {
@@ -753,7 +817,7 @@ final class AnalysisWindow {
     }
 
     private static Button button(String label, String id, Runnable action) {
-        var button = new Button(label);
+        var button = CiUi.button(label);
         button.setId(id);
         button.setOnAction(event -> action.run());
         return button;
