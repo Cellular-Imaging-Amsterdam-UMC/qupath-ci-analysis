@@ -38,7 +38,9 @@ public final class CIAnalysisExtension implements QuPathExtension {
                 window = new AnalysisWindow(qupath, () -> window = null);
             window.show();
         });
-        menu.getItems().add(open);
+        var export = CiUi.item("Export project data…");
+        export.setOnAction(event -> ProjectExport.show(qupath, qupath.getStage()));
+        menu.getItems().addAll(open, export);
         Thread.ofVirtual().name("ci-analysis-cleanup").start(RunFiles::cleanStale);
     }
 
@@ -66,6 +68,12 @@ public final class CIAnalysisExtension implements QuPathExtension {
             view.setFitHeight(size);
             view.setPreserveRatio(true);
             return view;
+        }
+
+        static void decorate(javafx.scene.control.Dialog<?> dialog) {
+            dialog.setOnShowing(event -> {
+                if (dialog.getDialogPane().getScene().getWindow() instanceof Stage stage) apply(stage);
+            });
         }
 
         static void apply(Stage stage) {

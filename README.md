@@ -8,7 +8,7 @@ annotation and detection overlays.
 ## Install
 
 Use QuPath 0.7.0 and enable the extension by copying
-`qupath-ci-analysis-0.5.1.jar` into your QuPath extensions directory. Keep one
+`qupath-ci-analysis-0.5.2.jar` into your QuPath extensions directory. Keep one
 CI Analysis JAR in that directory.
 Restart QuPath and choose **Extensions → CI Analysis → Open Analysis…**.
 
@@ -16,6 +16,21 @@ QuPath Standalone Full supplies Python 3.12, NumPy, pandas, and Matplotlib
 when started with its launcher. In a separate installation, open
 **Settings**, select a Python executable with those packages, and use
 **Test Python**.
+
+## Export project data
+
+Choose **Export…** in CI Analysis, or **Extensions → CI Analysis → Export
+project data…**. Move the desired images to the right-hand list and choose the
+file types and destination. CI Analysis creates a new export folder and
+writes a subfolder per image with lossless OME-TIFF, QuPath GeoJSON annotations,
+annotation measurements CSV and detection measurements CSV as selected. It
+also writes summary.json with the outcome, image IDs, object counts and
+generated files. Measurement tables with no matching objects are omitted.
+Save any edits to the active image before exporting.
+
+The workflow editor offers the same **Export** settings. Its export folder is
+the step folder for the run. It also includes workflow-run.json with the run
+outcome, input images and status of every step.
 
 ## Run an analysis
 

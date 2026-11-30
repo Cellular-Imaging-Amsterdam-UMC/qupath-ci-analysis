@@ -20,6 +20,7 @@ dependencies {
         compileOnly(fileTree(qupathAppDir.get()) { include("*.jar") })
     } else {
         compileOnly("io.github.qupath:qupath-gui-fx:0.7.0")
+        compileOnly("io.github.qupath:qupath-extension-bioformats:0.7.0")
         compileOnly("com.google.code.gson:gson:2.13.2")
         compileOnly("net.java.dev.jna:jna:5.17.0")
         compileOnly("org.fxmisc.richtext:richtextfx:0.11.7")

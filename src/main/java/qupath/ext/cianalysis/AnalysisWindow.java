@@ -138,6 +138,8 @@ final class AnalysisWindow {
                 mcpButton,
                 button("AI Help", "analysis-ai", this::showAiHelp),
                 button("Settings", "analysis-settings", () -> AnalysisDialogs.settings(stage, pythonSetting)));
+        if (!workflowMode) header.getChildren().add(3,
+                button("Export…", "analysis-export", () -> ProjectExport.show(qupath, stage)));
         header.getStyleClass().add("analysis-header");
         header.setAlignment(Pos.CENTER_LEFT);
 
