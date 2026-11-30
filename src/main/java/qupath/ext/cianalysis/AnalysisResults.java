@@ -34,13 +34,17 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
     record Scatter(Path path, String xColumn, String yColumn, String source, String idColumn) {}
 
     record Item(Kind kind, String title, Path path, String source, String idColumn, ImageRegion region,
-                String error, Scatter scatter, AnalysisInput.ImageReference origin) {
+                String error, Scatter scatter, AnalysisInput.ImageReference origin, Path svg) {
         Item(Kind kind, String title, Path path, String source, String idColumn, ImageRegion region, String error) {
-            this(kind, title, path, source, idColumn, region, error, null, null);
+            this(kind, title, path, source, idColumn, region, error, null, null, null);
         }
 
         Item forImage(AnalysisInput.ImageReference origin, String prefix) {
-            return new Item(kind, prefix + title, path, source, idColumn, region, error, scatter, origin);
+            return new Item(kind, prefix + title, path, source, idColumn, region, error, scatter, origin, svg);
+        }
+
+        boolean svgOnly() {
+            return svg != null && svg.equals(path);
         }
     }
 
@@ -78,8 +82,15 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
                     break;
                 }
                 var kind = infer(path);
-                if (kind != null && !declared.contains(path.toRealPath()))
-                    items.add(fileItem(kind, path.getFileName().toString(), path, null, null));
+                var realPath = path.toRealPath();
+                if (kind != null && !declared.contains(realPath)) {
+                    var item = fileItem(kind, path.getFileName().toString(), realPath, null, null, output, null, job);
+                    if (item.svg() != null)
+                        declared.add(item.svg());
+                    if (item.path() != null)
+                        declared.add(item.path());
+                    items.add(item);
+                }
             }
         }
         return new AnalysisResults(run, input, List.copyOf(items), exit, provenance, List.of());
@@ -97,6 +108,8 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
                 var json = definition.getAsJsonObject();
                 var type = string(json, "kind", "");
                 var name = string(json, "path", "");
+                if (name.isBlank() && type.equals("plot"))
+                    name = string(json, "svg", "");
                 title = string(json, "title", name.isBlank() ? title : name);
                 if (type.equals("qupath_image")) {
                     job.append("Rendering " + title + " in QuPath…" + System.lineSeparator());
@@ -115,11 +128,15 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
                     case "image" -> Kind.IMAGE;
                     default -> throw new IllegalArgumentException("Unknown result type: " + type);
                 };
-                if (inferred == null || (kind == Kind.TABLE) != (inferred == Kind.TABLE))
-                    throw new IOException("Tables must be CSV or TSV. Plots and images must be PNG.");
+                if (inferred == null || (kind == Kind.TABLE) != (inferred == Kind.TABLE) || (kind == Kind.IMAGE && SvgPlot.isSvg(path)))
+                    throw new IOException("Use a CSV or TSV table, a PNG or SVG plot, or a PNG image.");
                 var source = string(json, "source", null);
                 var idColumn = string(json, "object_id_column", null);
-                var result = fileItem(kind, title, path, source, idColumn);
+                var result = fileItem(kind, title, path, source, idColumn, output, string(json, "svg", null), job);
+                if (result.svg() != null)
+                    declared.add(result.svg());
+                if (result.path() != null)
+                    declared.add(result.path());
                 if (kind == Kind.PLOT && result.error() == null && json.has("scatter")) {
                     try {
                         var plotSpec = object(json, "scatter");
@@ -130,7 +147,7 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
                             throw new IOException("Scatter data needs a CSV or TSV file and two different columns.");
                         var scatter = new Scatter(points, x, y, string(plotSpec, "source", null),
                                 string(plotSpec, "object_id_column", null));
-                        result = new Item(kind, title, path, source, idColumn, null, null, scatter, null);
+                        result = new Item(kind, title, result.path(), source, idColumn, null, null, scatter, null, result.svg());
                     } catch (IOException | RuntimeException error) {
                         job.append("Interactive scatter " + title + ": " + PythonJob.describe(error) + System.lineSeparator());
                     }
@@ -144,14 +161,49 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
         }
     }
 
-    private static Item fileItem(Kind kind, String title, Path path, String source, String idColumn) {
+    private static Item fileItem(Kind kind, String title, Path path, String source, String idColumn,
+                                 Path output, String svgName, PythonJob job) {
         try {
+            if (kind == Kind.PLOT && SvgPlot.isSvg(path)) {
+                SvgPlot.validate(path);
+                var png = sibling(output, path, ".png");
+                if (png != null) {
+                    try {
+                        validatePng(png);
+                    } catch (IOException error) {
+                        job.append("PNG preview for " + title + ": " + PythonJob.describe(error) + System.lineSeparator());
+                        png = null;
+                    }
+                }
+                return new Item(kind, title, png == null ? path : png, source, idColumn, null, null, null, null, path);
+            }
             if (kind != Kind.TABLE)
                 validatePng(path);
-            return new Item(kind, title, path, source, idColumn, null, null);
+            Path svg = null;
+            if (kind == Kind.PLOT) {
+                try {
+                    svg = svgName == null ? sibling(output, path, ".svg") : resultPath(output, svgName);
+                    if (svg != null) {
+                        if (!SvgPlot.isSvg(svg))
+                            throw new IOException("The vector companion must have an .svg extension.");
+                        SvgPlot.validate(svg);
+                    }
+                } catch (IOException | RuntimeException error) {
+                    job.append("SVG for " + title + ": " + PythonJob.describe(error) + System.lineSeparator());
+                    svg = null;
+                }
+            }
+            return new Item(kind, title, path, source, idColumn, null, null, null, null, svg);
         } catch (IOException | RuntimeException error) {
             return new Item(kind, title, null, null, null, null, PythonJob.describe(error));
         }
+    }
+
+    private static Path sibling(Path output, Path path, String suffix) throws IOException {
+        var filename = path.getFileName().toString();
+        var relative = output.toRealPath().relativize(path.resolveSibling(filename.substring(0, filename.lastIndexOf('.')) + suffix));
+        var sibling = output.resolve(relative);
+        return Files.isRegularFile(sibling, LinkOption.NOFOLLOW_LINKS) ? resultPath(output, relative.toString()) : null;
     }
 
     private static Path resultPath(Path output, String name) throws IOException {
@@ -171,7 +223,7 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
         var name = path.getFileName().toString().toLowerCase(Locale.ROOT);
         if (name.endsWith(".csv") || name.endsWith(".tsv"))
             return Kind.TABLE;
-        return name.endsWith(".png") ? Kind.PLOT : null;
+        return name.endsWith(".png") || SvgPlot.isSvg(path) ? Kind.PLOT : null;
     }
 
     private static void validatePng(Path path) throws IOException {

@@ -63,7 +63,7 @@ final class McpBridge implements AutoCloseable {
                 lock = null;
             }
             if (lock == null)
-                throw new IOException("Disable Local MCP in the other QuPath window before enabling it here.");
+                throw new IOException("Pause Local MCP in the other QuPath window to start it here.");
 
             var server = new ServerSocket();
             var random = new byte[32];
@@ -117,7 +117,7 @@ final class McpBridge implements AutoCloseable {
             }
         });
         var descriptor = new JsonObject();
-        descriptor.addProperty("version", 1);
+        descriptor.addProperty("version", 2);
         descriptor.addProperty("port", server.getLocalPort());
         descriptor.addProperty("token", token);
         OutputPane.writeAtomically(descriptor(), path -> Files.writeString(path, GSON.toJson(descriptor), StandardCharsets.UTF_8));

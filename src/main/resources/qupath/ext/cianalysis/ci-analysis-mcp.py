@@ -53,6 +53,12 @@ TOOLS = [
 TOOL_NAMES = {entry["name"] for entry in TOOLS} | {"propose_script"}
 
 
+class QuPathConnection:
+    def __init__(self, descriptor):
+        self.descriptor = descriptor
+        self.token = None
+
+
 def receive(connection, size):
     with connection.makefile("rb") as stream:
         header = stream.read(4)
@@ -67,15 +73,17 @@ def receive(connection, size):
     return json.loads(payload)
 
 
-def request_qupath(path, tool_name, arguments):
+def request_qupath(session, tool_name, arguments):
     try:
-        descriptor = json.loads(path.read_text(encoding="utf-8"))
+        descriptor = json.loads(session.descriptor.read_text(encoding="utf-8"))
         port = descriptor["port"]
         token = descriptor["token"]
-        if descriptor["version"] != 1 or type(port) is not int or not 1 <= port <= 65535 or not isinstance(token, str):
+        if descriptor["version"] != 2 or type(port) is not int or not 1 <= port <= 65535 or not isinstance(token, str):
             raise ValueError("Invalid session descriptor.")
     except (OSError, ValueError, KeyError, TypeError):
-        return {"error": "Open CI Analysis in QuPath, select a local project, and enable Local MCP for this session."}
+        return {"error": "Open CI Analysis with a local QuPath project. Use Local MCP to check the session status."}
+    if session.token is not None and token != session.token and tool_name != "get_context":
+        return {"error": "The QuPath session changed. Call get_context and check the active project before continuing."}
     message = json.dumps({"token": token, "tool": tool_name, "arguments": arguments},
                          ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(message) > MAX_FRAME:
@@ -84,7 +92,10 @@ def request_qupath(path, tool_name, arguments):
         with socket.create_connection(("127.0.0.1", port), timeout=3) as connection:
             connection.settimeout(25)
             connection.sendall(struct.pack(">I", len(message)) + message)
-            return receive(connection, MAX_FRAME)
+            reply = receive(connection, MAX_FRAME)
+            if "result" in reply:
+                session.token = token
+            return reply
     except (OSError, ValueError):
         return {"error": "The local QuPath session is unavailable. Check Local MCP in CI Analysis and try again."}
 
@@ -95,7 +106,7 @@ def dispatch(method, params, session):
         return {
             "protocolVersion": requested if requested in VERSIONS else VERSIONS[0],
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "qupath-ci-analysis", "version": "0.4.0"},
+            "serverInfo": {"name": "qupath-ci-analysis", "version": "0.5.0"},
             "instructions": (
                 "Use get_context for the QuPath CI Analysis script contract and exact column names. "
                 "The built-in contract covers QuPath annotation and detection tables. "
@@ -128,7 +139,7 @@ def dispatch(method, params, session):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--session", required=True, type=Path)
-    session = parser.parse_args().session
+    session = QuPathConnection(parser.parse_args().session)
     stream = sys.stdin.buffer
     while raw := stream.readline(MAX_FRAME + 1):
         if len(raw) > MAX_FRAME:

@@ -34,6 +34,8 @@ final class McpResults {
                 spec.addProperty("item", ++id);
                 spec.addProperty("title", clipped(item.title(), 256));
                 spec.addProperty("kind", item.kind().name().toLowerCase(Locale.ROOT));
+                if (item.svg() != null)
+                    spec.addProperty("svg_available", true);
                 if (item.error() != null)
                     spec.addProperty("error", clipped(item.error(), 1024));
                 items.add(spec);
@@ -47,6 +49,14 @@ final class McpResults {
             throw new IllegalArgumentException(item.error());
         if (item.path() == null || !Files.isRegularFile(item.path(), LinkOption.NOFOLLOW_LINKS))
             throw new IllegalArgumentException("This run output is no longer available.");
+        if (item.svgOnly()) {
+            var response = new JsonObject();
+            response.addProperty("kind", "plot");
+            response.addProperty("title", clipped(item.title(), 256));
+            response.addProperty("format", "svg");
+            response.addProperty("detail", "Use QuPath to save or copy the SVG plot.");
+            return response;
+        }
         return item.kind() == AnalysisResults.Kind.TABLE ? table(item, args) : image(item);
     }
 

@@ -59,6 +59,7 @@ def main(request_path):
                 axes.set(xlabel=measurement, ylabel="Objects", title=name.capitalize())
                 plot_path = f"{name}-histogram.png"
                 figure.savefig(output / plot_path, dpi=140)
+                figure.savefig(output / f"{name}-histogram.svg")
                 plt.close(figure)
                 items.append({"kind": "plot", "path": plot_path, "title": f"{name.capitalize()} histogram"})
         columns = [column for column in (OBJECT_ID, "Name", "Classification", measurement) if column in chosen]

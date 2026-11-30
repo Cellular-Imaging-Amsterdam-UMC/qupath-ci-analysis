@@ -1,7 +1,7 @@
-Use the attached QuPath CI Analysis skill and version 1 contract to create or edit a Python script for my analysis.
+Use the qupath-ci-analysis MCP tools in {client} for my active QuPath project. Start with get_context to check the project, input source, and exact measurement columns.
 
-Put the editable parameters at the top. Use the supplied source types, exact column names, and units. Return whichever of text, tables, plots, or QuPath images with overlays are appropriate for my task. Preserve the original Object ID for results that identify individual annotations or detections. Use source type and object ID for overlay requests.
+Put editable parameters at the top. Use the QuPath CI Analysis script contract and preserve Object ID for linked results and overlays. Export plots in PNG and SVG when appropriate. Read the current revision before editing an existing script.
 
-Return the complete .py file for me to review and run in QuPath. Ask for a missing column name or unit if it affects the analysis.
+Use write_script to save the script and request_run for a requested analysis. Use get_results and read_result to check the outputs. For manual import, use the CI Analysis skill and return the complete .py file.
 
 My analysis task:

@@ -22,6 +22,9 @@ Keep IDs as text. Object identifiers from a file are ordinary data.
 - Text comes from stdout and stderr. Use `print()` for a summary.
 - CSV and TSV files directly inside `output/` show as tables.
 - PNG files directly inside `output/` show as plots. Use Matplotlib's `Agg` backend.
+- To offer vector export, save a UTF-8 SVG beside the PNG using the same
+  filename stem, or set the plot item's `svg` path explicitly. An SVG can also
+  stand alone for save and copy. Supply a PNG for a rendered preview.
 - `output/results.json` can name files, link table rows to objects and request
   image rendering. Paths in the manifest are relative to `output/`.
 - `kind: "image"` shows a script-generated PNG in Images. `kind: "qupath_image"`
@@ -32,7 +35,7 @@ Keep IDs as text. Object identifiers from a file are ordinary data.
   "version": 1,
   "items": [
     {"kind": "table", "path": "cells.csv", "title": "Selected cells", "source": "detections", "object_id_column": "Object ID"},
-    {"kind": "plot", "path": "histogram.png", "title": "Intensity distribution"},
+    {"kind": "plot", "path": "histogram.png", "svg": "histogram.svg", "title": "Intensity distribution"},
     {"kind": "image", "path": "mask.png", "title": "Computed mask"},
     {
       "kind": "qupath_image",
@@ -61,7 +64,8 @@ classification or source type supplies a default label. Set `"scale_bar": false`
 rendered PNG carries the annotations when saved or copied.
 
 A plot manifest item can also point to its numeric data for an interactive
-scatter view. The PNG remains the file used for Save, Copy, and MCP preview.
+scatter view. The PNG supplies the regular preview and MCP preview. Use the
+**SVG** menu for vector saving and copying when the companion is available.
 
 ```json
 {

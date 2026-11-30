@@ -51,6 +51,11 @@ final class McpSession implements AutoCloseable {
         return bridge;
     }
 
+    String projectName() {
+        var folder = directory.getParent();
+        return folder.getFileName() == null ? folder.toString() : folder.getFileName().toString();
+    }
+
     private JsonElement call(String tool, JsonObject arguments) throws Exception {
         try {
             var result = switch (tool) {
@@ -84,6 +89,7 @@ final class McpSession implements AutoCloseable {
 
     private JsonObject context(Inputs selection) throws Exception {
         var context = new JsonObject();
+        context.addProperty("project_name", projectName());
         context.addProperty("contract", "QuPath CI Analysis measurement contract");
         context.addProperty("contract_version", 1);
         context.addProperty("script_contract", CONTRACT);
@@ -345,6 +351,7 @@ final class McpSession implements AutoCloseable {
             For each requested source, read its relative path from request["sources"] with its delimiter and encoding.
             Resolve paths relative to the request's parent. Print text or write CSV/TSV and Matplotlib PNG into output/.
             output/results.json v1 supports kind table, plot, image (PNG), and qupath_image (QuPath-rendered crop).
+            Save a same-stem SVG beside a plot's PNG or set the plot item's svg path to offer vector export.
             Use source and object_id_column on table items to link rows to an object. QuPath image overlays use
             source, object_id, mode, color, and an optional label for the PNG legend.
             Add scatter details to a plot for interactive linking from a points table. See the CI Analysis contract.

@@ -45,6 +45,7 @@ def main(request_file):
     axes.set(xlabel="Annotation number", ylabel="Mean intensity", title="Mean intensity by annotation")
     axes.legend()
     figure.savefig(output / "annotation-intensity.png", dpi=160)
+    figure.savefig(output / "annotation-intensity.svg")
     plt.close(figure)
     (output / "results.json").write_text(json.dumps({"version": 1, "items": [
         {"kind": "table", "path": "annotations.csv", "title": "Annotation measurements",

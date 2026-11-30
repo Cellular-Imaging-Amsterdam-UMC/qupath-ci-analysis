@@ -108,6 +108,9 @@ try {
         action.fire()
     }
     def stage = waitFor('Analysis window') { findStage('CI Analysis') }
+    def mcpRoot = Path.of(System.getenv('CI_ANALYSIS_TEST_MCP'))
+    def descriptor = mcpRoot.resolve('session.json')
+    waitFor('automatic MCP startup on open') { Files.isRegularFile(descriptor) }
     def window = field(extension, 'window')
     def control = { String id -> stage.scene.lookup('#' + id) }
     def edit = { String script -> control('analysis-editor').load(script) }
@@ -202,7 +205,9 @@ table["Plot Y"] = range(11, 11 + len(table))
 table.to_csv(output / "table.csv", index=False)
 plt.plot([0, 1], [1, 0])
 plt.savefig(output / "plot.png")
+plt.savefig(output / "plot.svg")
 shutil.copyfile(output / "plot.png", output / "generated.png")
+shutil.copyfile(output / "plot.svg", output / "vector-only.svg")
 key = {"source": "detections", "object_id": hit["Object ID"], "mode": "fill", "color": "#ff0000", "label": "Positive"}
 r = {"x": 31, "y": 37, "width": 150, "height": 130, "z": 0, "t": 0}
 parts = [
@@ -210,6 +215,7 @@ parts = [
     {"kind":"image", "path":"generated.png", "title":"Script image"},
     {"kind":"plot", "path":"plot.png", "title":"Linked scatter", "scatter":
         {"path":"table.csv", "x_column":"Plot X", "y_column":"Plot Y", "source":"detections", "object_id_column":"Object ID"}},
+    {"kind":"plot", "svg":"vector-only.svg", "title":"SVG only"},
     {"kind":"qupath_image", "title":"Overlay", "region":r, "overlays":[key]},
     {"kind":"qupath_image", "title":"Undecorated", "region":r, "overlays":[key], "scale_bar":False, "legend":False},
     {"kind":"qupath_image", "title":"Base", "region":r},
@@ -312,6 +318,26 @@ print("Four output types verified")
     onFx {
         control('analysis-plots-copy').fire()
         assert Clipboard.systemClipboard.hasImage()
+        assert control('analysis-plots-svg').visible
+        control('analysis-plots-svg').items.find { it.text == 'Copy SVG' }.fire()
+    }
+    def vectorResult = field(pane, 'results').items().find { it.title() == 'Linked scatter' }
+    waitFor('SVG copied as vector and XML') {
+        def format = javafx.scene.input.DataFormat.lookupMimeType('image/svg+xml')
+        format && Clipboard.systemClipboard.hasContent(format) && Clipboard.systemClipboard.string?.contains('<svg')
+    }
+    onFx { assert Clipboard.systemClipboard.string == Files.readString(vectorResult.svg()) }
+    def vectorWriter = pane.class.getDeclaredMethod('writeSvg', vectorResult.class, Path.class)
+    assert vectorWriter.trySetAccessible()
+    def savedSvg = work.resolve('saved-plot.svg')
+    vectorWriter.invoke(null, vectorResult, savedSvg)
+    assert Files.mismatch(savedSvg, vectorResult.svg()) == -1L
+    onFx {
+        def picker = control('analysis-plots-items')
+        assert picker.items*.title() == ['Linked scatter', 'SVG only']
+        picker.value = picker.items.last()
+        assert control('analysis-plots-copy').text == 'Copy SVG'
+        assert !control('analysis-plots-copy').disabled
     }
     show('Text')
     onFx {
@@ -336,9 +362,11 @@ print("Four output types verified")
         assert zipManifest.python_version.startsWith('Python 3.12')
         assert zipManifest.artifacts*.title.toSet() == ['Overlay','Linked scatter'].toSet()
         assert zip.getEntry('input/detections.tsv') && zip.getEntry('text.txt')
-        assert zipManifest.artifacts.find { it.title == 'Linked scatter' }.scatter
+        def scatter = zipManifest.artifacts.find { it.title == 'Linked scatter' }
+        assert scatter.scatter && zip.getEntry(scatter.svg)
+        assert zip.getInputStream(zip.getEntry(scatter.svg)).getText('UTF-8') == Files.readString(savedSvg)
     }
-    println 'PASS: optional input preview, example menu, linked scatter, PNG scale and legend, and run archive.'
+    println 'PASS: linked scatter, SVG save and native clipboard, SVG-only output, PNG decorations, and run archive.'
 
     def stackServer = ImageServers.buildServer(Path.of(System.getenv('CI_ANALYSIS_TEST_STACK')).toUri())
     assert stackServer.nZSlices() == 2 && stackServer.nTimepoints() == 2
@@ -467,8 +495,20 @@ print("BOM measurement file passed")
         assert !prompt.contains('Field 01')
         assert !prompt.contains(exported.toString())
         def content = (DialogPane) ai.scene.root
+        assert ai.scene.lookup('#analysis-ai-codex').selected
+        assert prompt.contains('Codex')
+        ai.scene.lookup('#analysis-ai-setup').fire()
+        assert Clipboard.systemClipboard.string.startsWith('codex mcp add qupath-ci-analysis -- ')
+        assert Clipboard.systemClipboard.string.contains('ci-analysis-mcp.py')
         content.lookupButton(content.buttonTypes.find { it.text == 'Copy Prompt' }).fire()
         assert Clipboard.systemClipboard.string == prompt
+        ai.scene.lookup('#analysis-ai-claude').fire()
+        assert ai.scene.lookup('#analysis-ai-prompt').text.contains('Claude Code')
+        assert ai.scene.lookup('#analysis-ai-prompt').text.contains('Marker µm')
+        ai.scene.lookup('#analysis-ai-setup').fire()
+        assert Clipboard.systemClipboard.string.startsWith('claude mcp add --transport stdio --scope local qupath-ci-analysis -- ')
+        assert ai.scene.root.lookupAll('.text-area').size() == 1
+        assert ai.modality == javafx.stage.Modality.NONE
         content.lookupButton(content.buttonTypes.find { it.text == 'Close' }).fire()
     }
     def assets = loader.loadClass('qupath.ext.cianalysis.AnalysisAssets')
@@ -527,14 +567,22 @@ time.sleep(60)
     }
     println 'PASS: traceback, process-tree cancellation, and project-script persistence.'
 
-    def mcpRoot = Path.of(System.getenv('CI_ANALYSIS_TEST_MCP'))
-    def descriptor = mcpRoot.resolve('session.json')
-    assert !Files.exists(descriptor)
+    assert Files.isRegularFile(descriptor)
+    def readEndpoint = { new com.google.gson.Gson().fromJson(Files.readString(descriptor), Map) }
+    def firstEndpoint = readEndpoint()
     onFx { control('analysis-mcp').fire() }
     def mcpSettings = waitFor('Local MCP settings') { findStage('Local MCP') }
+    onFx {
+        assert mcpSettings.modality == javafx.stage.Modality.NONE
+        assert mcpSettings.scene.lookup('#analysis-mcp-log').text.contains('Local MCP started')
+        assert !mcpSettings.scene.root.lookupAll('.button').any { it.text.contains('Setup') || it.text.contains('Prompt') }
+        mcpSettings.scene.lookup('#analysis-mcp-toggle').fire()
+    }
+    assert !Files.exists(descriptor)
     onFx { mcpSettings.scene.lookup('#analysis-mcp-toggle').fire() }
-    waitFor('per-project MCP enablement') { Files.isRegularFile(descriptor) }
-    def mcpEndpoint = new com.google.gson.Gson().fromJson(Files.readString(descriptor), Map)
+    waitFor('MCP resume') { Files.isRegularFile(descriptor) }
+    def mcpEndpoint = readEndpoint()
+    assert mcpEndpoint.version == 2 && mcpEndpoint.token != firstEndpoint.token
     new Socket('127.0.0.1', mcpEndpoint.port.intValue()).withCloseable { socket ->
         socket.soTimeout = 5_000
         byte[] unauthenticated = '{"token":"incorrect","tool":"list_scripts"}'.getBytes(java.nio.charset.StandardCharsets.UTF_8)
@@ -545,16 +593,6 @@ time.sleep(60)
         def reply = new DataInputStream(socket.inputStream)
         assert new String(reply.readNBytes(reply.readInt()), java.nio.charset.StandardCharsets.UTF_8).contains('session has expired')
     }
-    onFx {
-        def buttons = mcpSettings.scene.root.lookupAll('.button')
-        buttons.find { it.text == 'Copy Codex Setup' }.fire()
-        assert Clipboard.systemClipboard.string.startsWith('codex mcp add qupath-ci-analysis -- ')
-        assert Clipboard.systemClipboard.string.contains('ci-analysis-mcp.py')
-        buttons.find { it.text == 'Copy Claude Code Setup' }.fire()
-        assert Clipboard.systemClipboard.string.startsWith('claude mcp add --transport stdio --scope local qupath-ci-analysis -- ')
-        assert mcpSettings.modality == javafx.stage.Modality.NONE
-    }
-
     def client = new ProcessBuilder(System.getenv('QUPATH_FULL_PYTHON'), '-u',
             mcpRoot.resolve('ci-analysis-mcp.py').toString(), '--session', descriptor.toString())
             .redirectError(ProcessBuilder.Redirect.INHERIT).start()
@@ -600,10 +638,12 @@ time.sleep(60)
                 clientInfo: [name: 'standalone-smoke', version: '1']])
         assert hello.protocolVersion == '2025-06-18'
         assert hello.serverInfo.name == 'qupath-ci-analysis'
+        assert hello.serverInfo.version == '0.5.0'
         send([method: 'notifications/initialized'])
         assert rpc('tools/list', [:]).tools*.name.containsAll(['get_context', 'list_scripts', 'read_script',
                 'write_script', 'request_run', 'get_status', 'get_results', 'read_result'])
         def context = tool('get_context', [:])
+        assert context.project_name == 'Smoke Project'
         assert context.sources.file.columns.contains('Marker µm')
         assert !context.toString().contains('Field 01')
         assert context.script_contract.contains('sys.argv[1]')
@@ -629,6 +669,7 @@ time.sleep(60)
         assert mcpResults.status == 'finished' && mcpResults.text.contains('CI Analysis output test')
         assert mcpResults.items*.kind == ['table', 'plot', 'image', 'image']
         assert mcpResults.items.every { !it.error }
+        assert mcpResults.items.find { it.kind == 'plot' }.svg_available
         def rows = tool('read_result', [request_id: run.request_id, item: 1, limit: 1])
         assert rows.columns.contains('Object ID') && rows.rows.size() == 1
         mcpResults.items.tail().each { expectPicture(mcpResults, it) }
@@ -698,10 +739,10 @@ time.sleep(60)
                 gui.setProject(actual)
                 gui.viewer.setImageData(actualImage)
             }
-            assert !Files.exists(descriptor)
-            assert tool('list_scripts', [:], true).contains('enable Local MCP')
-            onFx { mcpSettings.scene.lookup('#analysis-mcp-toggle').fire() }
+            assert readEndpoint().token != mcpEndpoint.token
+            assert tool('list_scripts', [:], true).contains('session changed')
             def actualContext = tool('get_context', [sources: ['annotations'], selected_only: false])
+            assert actualContext.project_name == 'Supplied Project'
             assert actualContext.sources.annotations.columns.count { it.startsWith('ROI:') && it.endsWith(': Mean') } == 2
             def meanRun = tool('request_run', [name: 'annotation-mean-intensity.py', sources: ['annotations'], selected_only: false])
             finished()
@@ -740,9 +781,13 @@ time.sleep(60)
             gui.allViewers.each { it.imageData?.setChanged(false) }
             gui.setProject(secondProject)
         }
+        assert Files.isRegularFile(descriptor)
+        assert tool('list_scripts', [:], true).contains('session changed')
+        assert tool('get_context', [sources: []]).project_name == 'Other MCP Project'
+        assert tool('list_scripts', [:]).scripts.empty
+        onFx { gui.setProject(null) }
         assert !Files.exists(descriptor)
-        assert tool('list_scripts', [:], true).contains('enable Local MCP')
-        println 'PASS: modeless MCP log, automatic save and run, result inspection, and project revocation.'
+        println 'PASS: automatic MCP startup, modeless log, automatic runs, SVG metadata, and project rebinding.'
     } finally {
         client.destroyForcibly()
         client.waitFor(5, TimeUnit.SECONDS)

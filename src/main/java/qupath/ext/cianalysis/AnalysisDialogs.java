@@ -10,8 +10,10 @@ import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
+import javafx.scene.control.RadioButton;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.HBox;
@@ -23,7 +25,6 @@ import javafx.stage.Stage;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.concurrent.Executor;
-import java.util.function.Consumer;
 
 final class AnalysisDialogs {
     @FunctionalInterface
@@ -119,57 +120,105 @@ final class AnalysisDialogs {
         AnalysisInput capture() throws IOException;
     }
 
-    static void aiHelp(Stage owner, Executor worker, InputSource source, Consumer<String> report) {
+    static void aiHelp(Stage owner, Executor worker, InputSource source, AnalysisWindow window) {
         var dialog = dialog(owner, "AI Help");
+        dialog.initModality(javafx.stage.Modality.NONE);
+        var setup = new ButtonType("Copy Setup Command", ButtonBar.ButtonData.OTHER);
         var copy = new ButtonType("Copy Prompt", ButtonBar.ButtonData.OTHER);
         var download = new ButtonType("Download Skill…", ButtonBar.ButtonData.OTHER);
-        dialog.getDialogPane().getButtonTypes().addAll(copy, download, ButtonType.CLOSE);
-        var baseline = AnalysisAssets.text("prompt.txt");
-        var prompt = new TextArea(baseline);
+        dialog.getDialogPane().getButtonTypes().addAll(setup, copy, download, ButtonType.CLOSE);
+
+        var clients = new ToggleGroup();
+        var claude = new RadioButton("Claude Code");
+        claude.setId("analysis-ai-claude");
+        claude.setToggleGroup(clients);
+        var codex = new RadioButton("Codex");
+        codex.setId("analysis-ai-codex");
+        codex.setToggleGroup(clients);
+        codex.setSelected(true);
+        var clientRow = new HBox(12, new Label("AI client"), claude, codex);
+        clientRow.setAlignment(Pos.CENTER_LEFT);
+
+        var status = new Label();
+        status.textProperty().bind(window.mcpStatusProperty());
+        status.setId("analysis-ai-mcp-status");
+        status.setWrapText(true);
+        var hint = new Label("Run the setup command once in your terminal, then paste the prompt into your AI client.");
+        hint.setWrapText(true);
+
+        var prompt = new TextArea();
         prompt.setId("analysis-ai-prompt");
         prompt.setEditable(false);
         prompt.setWrapText(true);
-        prompt.setPrefRowCount(14);
+        prompt.setPrefRowCount(12);
         var include = new CheckBox("Include Column Schema");
         include.setId("analysis-ai-schema");
-        var hint = new Label("Paste the prompt into Claude or ChatGPT and attach the downloaded skill.");
-        hint.setWrapText(true);
+        var baseline = AnalysisAssets.text("prompt.txt");
+        var schema = new javafx.beans.property.SimpleStringProperty("");
+        Runnable updatePrompt = () -> {
+            String client = claude.isSelected() ? "Claude Code" : "Codex";
+            prompt.setText(baseline.replace("{client}", client) + schema.get());
+        };
+        clients.selectedToggleProperty().addListener((value, before, after) -> updatePrompt.run());
+        schema.addListener((value, before, after) -> updatePrompt.run());
+        updatePrompt.run();
+
+        var generation = new java.util.concurrent.atomic.AtomicInteger();
         include.selectedProperty().addListener((value, before, selected) -> {
-            if (!selected) {
-                prompt.setText(baseline);
-                hint.setText("Paste the prompt into Claude or ChatGPT and attach the downloaded skill.");
+            int sequence = generation.incrementAndGet();
+            schema.set("");
+            if (!selected)
                 return;
-            }
             try {
                 var input = source.capture();
                 hint.setText("Reading column names…");
                 worker.execute(() -> {
                     try (input) {
-                        var schema = new StringBuilder();
-                        input.schema().forEach((key, fields) -> schema.append(key).append("\n")
+                        var overview = new StringBuilder("\n\nColumn schema\n");
+                        input.schema(false).forEach((key, fields) -> overview.append(key).append('\n')
                                 .append(String.join("\n", fields)).append("\n\n"));
                         Platform.runLater(() -> {
-                            if (dialog.isShowing() && include.isSelected()) {
-                                prompt.setText(baseline + "\n\nColumn schema\n" + schema);
+                            if (dialog.isShowing() && sequence == generation.get()) {
+                                schema.set(overview.toString());
                                 hint.setText("Review the column names before copying.");
                             }
                         });
                     } catch (IOException | RuntimeException error) {
                         Platform.runLater(() -> {
-                            if (dialog.isShowing() && include.isSelected())
+                            if (dialog.isShowing() && sequence == generation.get())
                                 hint.setText(PythonJob.describe(error));
                         });
                     }
                 });
-            } catch (IOException error) {
+            } catch (IOException | RuntimeException error) {
+                hint.setText(PythonJob.describe(error));
+            }
+        });
+
+        var setupButton = dialog.getDialogPane().lookupButton(setup);
+        setupButton.setId("analysis-ai-setup");
+        var setupDisabled = javafx.beans.binding.Bindings.createBooleanBinding(
+                () -> window.currentMcp() == null, window.mcpStatusProperty());
+        setupButton.disableProperty().bind(setupDisabled);
+        setupButton.addEventFilter(ActionEvent.ACTION, event -> {
+            event.consume();
+            try {
+                var session = window.currentMcp();
+                if (session == null)
+                    throw new IOException("Start Local MCP in CI Analysis first.");
+                var bridge = session.bridge();
+                var interpreter = window.pythonInterpreter();
+                var client = claude.isSelected() ? "claude mcp add --transport stdio --scope local " : "codex mcp add ";
+                var command = client + "qupath-ci-analysis -- " + shellQuote(interpreter) + " -u "
+                        + shellQuote(bridge.adapter()) + " --session " + shellQuote(bridge.descriptor());
+                hint.setText(copyText(command) ? "Setup command copied. Run it in your terminal." : "Could not copy the command.");
+            } catch (IOException | RuntimeException error) {
                 hint.setText(PythonJob.describe(error));
             }
         });
         dialog.getDialogPane().lookupButton(copy).addEventFilter(ActionEvent.ACTION, event -> {
             event.consume();
-            var clipboard = new ClipboardContent();
-            clipboard.putString(prompt.getText());
-            hint.setText(Clipboard.getSystemClipboard().setContent(clipboard) ? "Prompt copied." : "Could not copy the prompt.");
+            hint.setText(copyText(prompt.getText()) ? "Prompt copied." : "Could not copy the prompt.");
         });
         dialog.getDialogPane().lookupButton(download).addEventFilter(ActionEvent.ACTION, event -> {
             event.consume();
@@ -183,17 +232,30 @@ final class AnalysisDialogs {
             worker.execute(() -> {
                 try {
                     AnalysisAssets.saveSkill(target.toPath());
-                    Platform.runLater(() -> {
-                        hint.setText("Skill saved to " + target.getName() + ".");
-                        report.accept(hint.getText());
-                    });
+                    Platform.runLater(() -> hint.setText("Skill saved to " + target.getName() + "."));
                 } catch (IOException error) {
                     Platform.runLater(() -> hint.setText("Could not save the skill. " + PythonJob.describe(error)));
                 }
             });
         });
-        dialog.getDialogPane().setContent(new VBox(10, hint, include, prompt));
+        dialog.setOnHidden(event -> {
+            generation.incrementAndGet();
+            setupButton.disableProperty().unbind();
+            setupDisabled.dispose();
+            status.textProperty().unbind();
+        });
+        dialog.getDialogPane().setContent(new VBox(10, clientRow, status, hint, include, prompt));
         dialog.show();
+    }
+
+    private static boolean copyText(String text) {
+        var clipboard = new ClipboardContent();
+        clipboard.putString(text);
+        return Clipboard.getSystemClipboard().setContent(clipboard);
+    }
+
+    private static String shellQuote(Path path) {
+        return "'" + path.toString().replace("'", System.getProperty("os.name").startsWith("Windows") ? "''" : "'\\''") + "'";
     }
 
     static void settings(Stage owner, StringProperty preference) {

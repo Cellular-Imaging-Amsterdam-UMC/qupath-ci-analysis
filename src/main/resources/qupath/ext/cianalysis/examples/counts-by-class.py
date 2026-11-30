@@ -38,6 +38,7 @@ def main(request_file):
     axes.set(xlabel="Objects", title="Counts by classification")
     axes.invert_yaxis()
     figure.savefig(output / "class-counts.png", dpi=160)
+    figure.savefig(output / "class-counts.svg")
     plt.close(figure)
 
 

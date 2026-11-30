@@ -61,6 +61,14 @@ final class RunArchive {
                 spec.addProperty("path", file);
                 spec.addProperty("title", item.title());
                 spec.addProperty("kind", item.kind().name().toLowerCase(Locale.ROOT));
+                if (item.svg() != null) {
+                    String svg = file;
+                    if (!item.svgOnly()) {
+                        svg = folder + safeName(item.svg().getFileName().toString());
+                        file(zip, svg, item.svg());
+                    }
+                    spec.addProperty("svg", svg);
+                }
                 if (item.origin() != null) {
                     spec.addProperty("image", item.origin().name());
                     spec.addProperty("project_entry_id", item.origin().entryId());

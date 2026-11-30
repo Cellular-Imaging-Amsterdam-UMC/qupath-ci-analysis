@@ -35,6 +35,7 @@ def main(request_file):
     axes.bar(["Preview rows", "Input columns"], [len(first_rows), len(header)], color=["#237f6a", "#54ba9b"])
     axes.set(title="CI Analysis output test", ylabel="Count")
     figure.savefig(output / "summary.png", dpi=140)
+    figure.savefig(output / "summary.svg")
     plt.close(figure)
 
     mask = np.zeros((128, 128, 3), dtype=np.uint8)

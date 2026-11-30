@@ -10,6 +10,8 @@ import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Dialog;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.SelectionMode;
 import javafx.scene.control.Tab;
@@ -261,6 +263,7 @@ final class OutputPane extends VBox {
         private final Button copy = new Button("Copy");
         private final Button navigate = new Button("Show in Viewer");
         private final CheckBox interactive = new CheckBox("Interactive");
+        private final MenuButton svgMenu = new MenuButton("SVG");
         private final TableView<List<String>> table = new TableView<>();
         private final ImageView imageView = new ImageView();
         private TablePreview preview;
@@ -278,6 +281,14 @@ final class OutputPane extends VBox {
             copy.setId(prefix + "-copy");
             navigate.setId(prefix + "-viewer");
             interactive.setId(prefix + "-interactive");
+            svgMenu.setId(prefix + "-svg");
+            svgMenu.setVisible(false);
+            svgMenu.managedProperty().bind(svgMenu.visibleProperty());
+            var saveSvg = new MenuItem("Save SVG…");
+            var copySvg = new MenuItem("Copy SVG");
+            saveSvg.setOnAction(event -> saveVector(items.getValue()));
+            copySvg.setOnAction(event -> copyVector(items.getValue()));
+            svgMenu.getItems().setAll(saveSvg, copySvg);
             interactive.setVisible(false);
             interactive.managedProperty().bind(interactive.visibleProperty());
             interactive.selectedProperty().addListener((value, before, after) -> showGraphic());
@@ -301,12 +312,17 @@ final class OutputPane extends VBox {
             body.setMinHeight(100);
             body.getStyleClass().add("analysis-output-body");
             VBox.setVgrow(body, Priority.ALWAYS);
-            var footer = new HBox(6, save, copy, navigate, interactive);
+            var footer = new HBox(6, save, copy, svgMenu, navigate, interactive);
             footer.setAlignment(Pos.CENTER_LEFT);
             tab = new Tab(label, new VBox(8, items, info, body, footer));
             items.valueProperty().addListener((value, before, after) -> load(after));
             save.setOnAction(event -> saveSelected());
             copy.setOnAction(event -> {
+                var item = items.getValue();
+                if (item != null && item.svgOnly()) {
+                    copyVector(item);
+                    return;
+                }
                 if (preview == null) {
                     copy(null, image);
                 } else {
@@ -372,26 +388,30 @@ final class OutputPane extends VBox {
                                 showTable(data);
                         });
                     } else {
-                        try (var stream = Files.newInputStream(item.path())) {
-                            var loaded = new Image(stream);
-                            if (loaded.isError())
-                                throw new IOException("The PNG could not be decoded.", loaded.getException());
-                            InteractiveScatter.Data data = null;
-                            String detail = null;
-                            if (item.scatter() != null) {
-                                try {
-                                    data = InteractiveScatter.read(item.scatter());
-                                } catch (IOException | RuntimeException error) {
-                                    detail = PythonJob.describe(error);
-                                }
+                        Image loaded = null;
+                        if (!item.svgOnly()) {
+                            try (var stream = Files.newInputStream(item.path())) {
+                                loaded = new Image(stream);
+                                if (loaded.isError())
+                                    throw new IOException("The PNG could not be decoded.", loaded.getException());
                             }
-                            var points = data;
-                            var error = detail;
-                            Platform.runLater(() -> {
-                                if (sequence == loadSequence)
-                                    showImage(loaded, points, error);
-                            });
                         }
+                        InteractiveScatter.Data data = null;
+                        String detail = null;
+                        if (item.scatter() != null) {
+                            try {
+                                data = InteractiveScatter.read(item.scatter());
+                            } catch (IOException | RuntimeException error) {
+                                detail = PythonJob.describe(error);
+                            }
+                        }
+                        var points = data;
+                        var error = detail;
+                        var bitmap = loaded;
+                        Platform.runLater(() -> {
+                            if (sequence == loadSequence)
+                                showImage(bitmap, points, error);
+                        });
                     }
                 } catch (IOException | RuntimeException error) {
                     Platform.runLater(() -> {
@@ -434,12 +454,17 @@ final class OutputPane extends VBox {
 
         private void showGraphic() {
             var item = items.getValue();
-            if (item == null || image == null)
+            if (item == null || (image == null && !item.svgOnly()))
                 return;
             if (interactive.isSelected() && scatterData != null && !scatterData.points().isEmpty()) {
                 info.setText(scatterData.points().size() + " points"
                         + (scatterData.truncated() ? " from the first 1,000 rows" : "") + " · Click a point to locate its row.");
                 body.getChildren().setAll(InteractiveScatter.chart(item.scatter(), scatterData, point -> selectPoint(item, point)));
+                return;
+            }
+            if (item.svgOnly()) {
+                info.setText("SVG plot");
+                body.getChildren().setAll(new Label("Use Save SVG or Copy SVG to open the vector plot."));
                 return;
             }
             var region = item.region();
@@ -468,10 +493,14 @@ final class OutputPane extends VBox {
         }
 
         private void updateControls() {
-            boolean available = preview != null || image != null;
+            var item = items.getValue();
+            boolean vector = item != null && item.svgOnly() && item.error() == null;
+            boolean available = preview != null || image != null || vector;
             save.setDisable(!available);
             copy.setDisable(!available);
-            var item = items.getValue();
+            save.setText(vector ? "Save SVG…" : "Save…");
+            copy.setText(vector ? "Copy SVG" : "Copy");
+            svgMenu.setVisible(item != null && item.svg() != null && !vector && item.error() == null);
             boolean linked = item != null && (item.region() != null
                     || (item.idColumn() != null && item.source() != null && hasImage(item)));
             navigate.setVisible(linked);
@@ -483,17 +512,56 @@ final class OutputPane extends VBox {
             var item = items.getValue();
             if (item == null)
                 return;
-            var filename = item.title().replaceAll("[^\\p{L}\\p{N}_. -]", "_").strip();
-            if (filename.isEmpty())
-                filename = "analysis";
-            int dot = filename.lastIndexOf('.');
-            if (dot > 0 && filename.substring(dot).matches("(?i)\\.(csv|tsv|png)"))
-                filename = filename.substring(0, dot);
+            if (item.svgOnly()) {
+                saveVector(item);
+                return;
+            }
+            var filename = resultFilename(item);
             if (kind == AnalysisResults.Kind.TABLE) {
                 save(filename + ".csv", "Comma-separated table", "*.csv", target -> writeItem(item, target));
             } else {
                 save(filename + ".png", "PNG image", "*.png", target -> writeItem(item, target));
             }
+        }
+
+        private String resultFilename(AnalysisResults.Item item) {
+            var filename = item.title().replaceAll("[^\\p{L}\\p{N}_. -]", "_").strip();
+            if (filename.isEmpty())
+                filename = "analysis";
+            int dot = filename.lastIndexOf('.');
+            if (dot > 0 && filename.substring(dot).matches("(?i)\\.(csv|tsv|png|svg)"))
+                filename = filename.substring(0, dot);
+            return filename;
+        }
+
+        private void saveVector(AnalysisResults.Item item) {
+            if (item != null && item.svg() != null)
+                save(resultFilename(item) + ".svg", "SVG image", "*.svg", target -> writeSvg(item, target));
+        }
+
+        private void copyVector(AnalysisResults.Item item) {
+            if (item == null || item.svg() == null)
+                return;
+            int sequence = loadSequence;
+            files.execute(() -> {
+                try {
+                    var bytes = SvgPlot.bytes(item.svg());
+                    Platform.runLater(() -> {
+                        if (sequence != loadSequence)
+                            return;
+                        try {
+                            status.accept(SvgPlot.copy(bytes) ? "SVG copied to the clipboard." : "Could not copy the SVG.");
+                        } catch (RuntimeException error) {
+                            status.accept("Could not copy the SVG. " + PythonJob.describe(error));
+                        }
+                    });
+                } catch (IOException | RuntimeException error) {
+                    Platform.runLater(() -> {
+                        if (sequence == loadSequence)
+                            status.accept("Could not copy the SVG. " + PythonJob.describe(error));
+                    });
+                }
+            });
         }
 
         private void navigate() {
@@ -520,6 +588,10 @@ final class OutputPane extends VBox {
                 showObject(item, item.source(), row.get(column));
             }
         }
+    }
+
+    static void writeSvg(AnalysisResults.Item item, Path target) throws IOException {
+        Files.copy(item.svg(), target, StandardCopyOption.REPLACE_EXISTING);
     }
 
     private record RowSelection(Path path, int index) {}

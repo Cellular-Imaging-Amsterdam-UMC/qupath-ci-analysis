@@ -8,7 +8,7 @@ annotation and detection overlays.
 ## Install
 
 Use QuPath 0.7.0 and enable the extension by copying
-`qupath-ci-analysis-0.4.0.jar` into your QuPath extensions directory. Keep one
+`qupath-ci-analysis-0.5.0.jar` into your QuPath extensions directory. Keep one
 CI Analysis JAR in that directory.
 Restart QuPath and choose **Extensions → CI Analysis → Open Analysis…**.
 
@@ -54,6 +54,10 @@ crops, and Python-generated PNGs.
   locates the corresponding QuPath object. The **Interactive** toggle switches
   between the point view and the script's PNG. The first 1,000 rows supply points
   for the interactive preview.
+- In **Plots**, open **SVG** for **Save SVG…** and **Copy SVG** when the script
+  provides a vector file. A PNG and SVG with the same filename stem appear
+  together. The PNG provides the preview, and **Save Run…** includes both files
+  when you select that plot. SVG-only plots also offer save and copy actions.
 - A QuPath-rendered PNG includes a scale bar when the source has physical pixel
   calibration and a legend for visible overlays. Use overlay labels to name
   classes. The PNG includes these elements when saved or copied.
@@ -68,25 +72,29 @@ available in the result menu, and linked results can open their source image.
 
 ## AI Help
 
-Use **Download Skill…** and **Copy Prompt** to work with Claude or ChatGPT.
-**Include Column Schema** adds only source types and column metadata after
-preview. Import the returned script, review its contents, and click **Run**.
+1. With a local project open, open **AI Help** and select **Claude Code** or
+   **Codex**. Use **Copy Setup Command** once to register the local MCP server
+   in that client. Paste it into PowerShell on Windows or a terminal on
+   macOS/Linux. Run the Claude Code command from the directory where you want its
+   local client configuration. [Codex MCP](https://developers.openai.com/codex/mcp) · [Claude Code MCP](https://code.claude.com/docs/en/mcp)
+2. Choose **Copy Prompt** and add your analysis task in the selected client.
+   It can save, run, and inspect Python scripts for the active project.
+   **Include Column Schema** optionally adds source types and column names.
+3. For manual import, use **Download Skill…** with the same prompt. Import the
+   returned script, review it, and click **Run**.
+
 Python scripts execute with the current user's permissions.
 
 ## Local MCP
 
-1. Open a local project and go to **Extensions → CI Analysis → Open Analysis… → Local MCP…**.
-2. Choose **Enable for This Project**. Use **Copy Codex Setup** or **Copy Claude Code Setup** and
-   paste the command into PowerShell on Windows or a terminal on macOS/Linux. Run the Claude Code
-   command from the directory where you want its local client configuration. The command registers
-   a standard stdio MCP server. [Codex MCP](https://developers.openai.com/codex/mcp) · [Claude Code MCP](https://code.claude.com/docs/en/mcp)
-3. Ask the client to save, run, and inspect a script. Enabling Local MCP authorizes
-   those actions for the active project. **MCP Activity** records saves, runs, result reads,
-   and errors in a separate window that can stay open while you work in QuPath.
+Local MCP starts when CI Analysis opens with a local project or when you open a
+local project with CI Analysis already visible. **Local MCP…** shows the
+connection status and activity log. You can keep this window open while
+working in QuPath and use it to pause or resume MCP.
 
 | MCP tool | What it returns or does |
 | --- | --- |
-| `get_context` | The CI Analysis script contract and exact column names. |
+| `get_context` | The active project name, CI Analysis script contract, and exact column names. |
 | `list_scripts`, `read_script` | Saved Python filenames and, for one script, its source and revision. |
 | `write_script` | Saves a new script or an edit in `pythonscripts/`. Use the revision from `read_script` for an edit. |
 | `request_run` | Starts a saved script by `name` or the `request_id` from `write_script`. |
@@ -100,11 +108,15 @@ Replacing the current run replaces the results available via MCP. Save an output
 in QuPath to keep it.
 
 The adapter uses Python's standard library and a loopback connection to QuPath.
-Disabling Local MCP, switching projects, or closing CI Analysis ends the session.
-Switching projects also stops an active MCP run. After upgrading, enable Local MCP
-and reconnect the client to load the updated tools. The existing client registration
-can be reused. Use the [all-output example](examples/ci-analysis-output-test.py) to
-try text, a table, a plot, a Python image, and an overlay on the active QuPath image.
+Closing CI Analysis or pausing MCP ends the session. Switching projects also
+stops an active MCP run and starts a new session for the new local project.
+The client calls `get_context` to reconnect and check the active project.
+After upgrading to 0.5.0, reopen CI Analysis and reconnect the MCP client to load
+the updated adapter. The existing client registration can be reused.
+
+Use the [all-output example](examples/ci-analysis-output-test.py) to try text,
+a table, a plot with PNG and SVG exports, a Python image, and an overlay on the
+active QuPath image.
 
 ## Build and verify
 
@@ -133,7 +145,8 @@ its previous contents.
 
 The test exercises the stdio adapter against QuPath, including automatic save
 and run, revision checks, result inspection, and project changes. The GUI
-checks include input previews, examples, linked scatter points, run archives,
-calibrated PNG decorations, and a multi-image batch.
+checks include both AI Help client choices, SVG saving and clipboard, input
+previews, linked scatter points, run archives, calibrated PNG decorations, and a
+multi-image batch.
 
 See [the development plan](PLAN.md) for the runtime and workflow decisions.

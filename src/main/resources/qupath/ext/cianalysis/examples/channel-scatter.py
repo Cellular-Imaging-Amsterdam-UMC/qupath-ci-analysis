@@ -52,6 +52,7 @@ def main(request_file):
     axes.scatter([x for _, x, _ in points], [y for _, _, y in points], s=12, alpha=0.6, color="#237f6a")
     axes.set(xlabel=x_name, ylabel=y_name, title="Two-channel scatter")
     figure.savefig(output / "scatter.png", dpi=160)
+    figure.savefig(output / "scatter.svg")
     plt.close(figure)
     link = {"source": SOURCE, "object_id_column": "Object ID"} if SOURCE in ("annotations", "detections") else {}
     items = [

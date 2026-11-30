@@ -5,6 +5,8 @@ import javafx.animation.Timeline;
 import javafx.application.ColorScheme;
 import javafx.application.Platform;
 import javafx.beans.property.StringProperty;
+import javafx.beans.property.ReadOnlyStringProperty;
+import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.beans.value.ChangeListener;
 import javafx.css.PseudoClass;
 import javafx.geometry.Pos;
@@ -76,6 +78,8 @@ final class AnalysisWindow {
     private final Button batch = new Button("Run on Selected Images…");
     private final VBox inputs = new VBox(7);
     private final Button mcpButton = new Button("Local MCP…");
+    private final ReadOnlyStringWrapper mcpStatus = new ReadOnlyStringWrapper();
+    private final ReadOnlyStringWrapper mcpActivity = new ReadOnlyStringWrapper("");
     private final OutputPane output;
     private final Timeline pollLog;
     private final javafx.animation.PauseTransition refreshCounts = new javafx.animation.PauseTransition(Duration.millis(150));
@@ -83,10 +87,10 @@ final class AnalysisWindow {
             Thread.ofPlatform().daemon(true).name("ci-analysis-files").factory());
     private final ChangeListener<ImageData<BufferedImage>> imageListener = (value, previous, current) -> observeImage(current);
     private final ChangeListener<Project<BufferedImage>> projectListener = (value, before, after) -> {
-        disableMcp();
+        closeMcp();
         if (this.mode == RunMode.BATCH && this.job != null)
             this.job.cancel();
-        updateMcpControls();
+        refreshMcp();
         updateScriptName();
     };
     private final PathObjectHierarchyListener hierarchyListener = event -> scheduleCounts();
@@ -100,6 +104,7 @@ final class AnalysisWindow {
     private PythonJob job;
     private McpSession mcp;
     private McpDialogs mcpDialog;
+    private boolean mcpPaused;
     private RunMode mode;
     private boolean closed;
 
@@ -124,7 +129,7 @@ final class AnalysisWindow {
         });
         var header = new HBox(9, CIAnalysisExtension.Icon.view(30), title, spacer,
                 mcpButton,
-                button("AI Help", "analysis-ai", () -> AnalysisDialogs.aiHelp(stage, files, () -> capture(false), this::message)),
+                button("AI Help", "analysis-ai", () -> AnalysisDialogs.aiHelp(stage, files, () -> capture(false), this)),
                 button("Settings", "analysis-settings", () -> AnalysisDialogs.settings(stage, PYTHON)));
         header.getStyleClass().add("analysis-header");
         header.setAlignment(Pos.CENTER_LEFT);
@@ -167,7 +172,10 @@ final class AnalysisWindow {
     }
 
     void show() {
-        stage.show();
+        if (!stage.isShowing()) {
+            stage.show();
+            refreshMcp();
+        }
         stage.toFront();
     }
 
@@ -632,39 +640,61 @@ final class AnalysisWindow {
         return PythonJob.interpreter(PYTHON.get());
     }
 
-    void enableMcp() throws IOException {
-        var directory = scriptDirectory();
-        if (directory == null)
-            throw new IOException("Open a local QuPath project first.");
-        if (mcp == null) {
-            mcp = new McpSession(this, directory);
-            updateMcpControls();
-            mcpEvent("Enabled for " + directory.getParent().getFileName());
-            message("Local MCP enabled for this project.");
-        }
+    ReadOnlyStringProperty mcpStatusProperty() {
+        return mcpStatus.getReadOnlyProperty();
     }
 
-    void disableMcp() {
+    ReadOnlyStringProperty mcpActivityProperty() {
+        return mcpActivity.getReadOnlyProperty();
+    }
+
+    void toggleMcp() {
+        mcpPaused = mcp != null;
+        if (mcpPaused)
+            closeMcp();
+        refreshMcp();
+    }
+
+    private void closeMcp() {
         if (mcp != null) {
             mcp.close();
             mcp = null;
             if (mode == RunMode.MCP && job != null)
                 job.cancel();
-            updateMcpControls();
-            mcpEvent("Local MCP disabled");
-            message("Local MCP disabled.");
+            mcpEvent("Local MCP session ended");
         }
     }
 
-    private void updateMcpControls() {
+    private void refreshMcp() {
+        if (closed || !stage.isShowing())
+            return;
+        var directory = scriptDirectory();
+        if (directory == null) {
+            mcpStatus.set("Open a local QuPath project to start Local MCP.");
+        } else if (mcpPaused) {
+            mcpStatus.set("Local MCP is paused.");
+        } else if (mcp == null) {
+            try {
+                mcp = new McpSession(this, directory);
+                mcpStatus.set("Running for " + mcp.projectName() + ".");
+                mcpEvent("Local MCP started for " + mcp.projectName());
+            } catch (IOException | RuntimeException error) {
+                var detail = "Local MCP could not start. " + PythonJob.describe(error);
+                mcpStatus.set(detail);
+                mcpEvent(detail);
+            }
+        }
         mcpButton.setText(mcp == null ? "Local MCP…" : "Local MCP · On");
         if (mcpDialog != null)
             mcpDialog.refresh();
     }
 
     void mcpEvent(String message) {
-        if (mcpDialog != null)
-            mcpDialog.log(message);
+        var log = mcpActivity.get() + LocalTime.now().format(TIME) + "  "
+                + message.replace('\r', ' ').replace('\n', ' ') + "\n";
+        if (log.length() > 32_768)
+            log = log.substring(log.indexOf('\n', log.length() - 30_000) + 1);
+        mcpActivity.set(log);
     }
 
     AnalysisInput captureMcpInput(McpSession.Inputs selection, boolean watch) throws IOException {
@@ -709,7 +739,7 @@ final class AnalysisWindow {
 
     private void dispose() {
         closed = true;
-        disableMcp();
+        closeMcp();
         if (mcpDialog != null)
             mcpDialog.close();
         pollLog.stop();
