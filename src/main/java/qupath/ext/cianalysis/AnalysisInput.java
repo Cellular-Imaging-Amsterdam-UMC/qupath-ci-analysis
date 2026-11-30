@@ -27,6 +27,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 final class AnalysisInput implements AutoCloseable {
+    private static final String WORKFLOW_STEP = "CI Workflow step";
     private Snapshot snapshot;
     private final Path file;
     private final DelimitedText.Separator separator;
@@ -146,7 +147,7 @@ final class AnalysisInput implements AutoCloseable {
         for (var table : tables) {
             var path = input.resolve(table.source() + ".tsv");
             var model = model(table);
-            var columns = columns(model);
+            var columns = columns(model, table);
             try (var out = DelimitedText.writer(path)) {
                 DelimitedText.writeRow(out, columns, '\t');
                 var row = new ArrayList<String>(columns.size());
@@ -156,6 +157,8 @@ final class AnalysisInput implements AutoCloseable {
                     for (var column : columns) {
                         if (column.equals(ObservableMeasurementTableData.NAME_OBJECT_ID)) {
                             row.add(object.getID().toString());
+                        } else if (column.equals(WORKFLOW_STEP)) {
+                            row.add(java.util.Objects.toString(object.getMetadata().get(WORKFLOW_STEP), ""));
                         } else if (model.isNumericMeasurement(column)) {
                             double value = model.getNumericValue(object, column);
                             row.add(Double.isNaN(value) ? "" : Double.toString(value));
@@ -197,7 +200,7 @@ final class AnalysisInput implements AutoCloseable {
         var schema = new LinkedHashMap<String, List<String>>();
         for (var table : tables) {
             var model = model(table);
-            schema.put(table.source(), columns(model).stream()
+            schema.put(table.source(), columns(model, table).stream()
                     .map(column -> includeTypes ? column + (model.isNumericMeasurement(column) ? " (numeric)" : " (text)") : column)
                     .toList());
         }
@@ -217,10 +220,12 @@ final class AnalysisInput implements AutoCloseable {
         return model;
     }
 
-    private static List<String> columns(ObservableMeasurementTableData model) {
+    private static List<String> columns(ObservableMeasurementTableData model, ObjectTable table) {
         var columns = new ArrayList<>(model.getAllNames());
         if (!columns.contains(ObservableMeasurementTableData.NAME_OBJECT_ID))
             columns.add(ObservableMeasurementTableData.NAME_OBJECT_ID);
+        if (!columns.contains(WORKFLOW_STEP) && table.objects().stream().anyMatch(o -> o.getMetadata().containsKey(WORKFLOW_STEP)))
+            columns.add(WORKFLOW_STEP);
         return columns;
     }
 
