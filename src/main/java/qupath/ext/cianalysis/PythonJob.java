@@ -1,6 +1,7 @@
 package qupath.ext.cianalysis;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
 
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -8,11 +9,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 final class PythonJob {
     private static final int LOG_LIMIT = 96 * 1024;
@@ -21,6 +24,7 @@ final class PythonJob {
     private boolean logTrimmed;
     private boolean stableLog;
     private Process process;
+    private String runtimeVersion;
 
     static Path interpreter(String configured) throws IOException {
         var executable = configured == null || configured.isBlank() ? System.getenv("QUPATH_FULL_PYTHON") : configured;
@@ -37,6 +41,8 @@ final class PythonJob {
     }
 
     AnalysisResults run(Path python, String source, AnalysisInput input) throws IOException, InterruptedException {
+        var started = Instant.now();
+        JsonObject request;
         RunFiles run = null;
         boolean handedOff = false;
         try {
@@ -44,7 +50,7 @@ final class PythonJob {
                 run = RunFiles.create();
                 append("Reading measurements…" + System.lineSeparator());
                 checkCancelled();
-                var request = input.write(run.path(), this);
+                request = input.write(run.path(), this);
                 try (var writer = Files.newBufferedWriter(run.path().resolve("request.json"), StandardCharsets.UTF_8)) {
                     new Gson().toJson(request, writer);
                 }
@@ -60,7 +66,8 @@ final class PythonJob {
             checkCancelled();
             if (exit != 0)
                 append(System.lineSeparator() + "Python exited with code " + exit + "." + System.lineSeparator());
-            var results = AnalysisResults.load(run, input, exit, this);
+            var results = AnalysisResults.load(run, input, exit, this,
+                    new AnalysisResults.Provenance(source, request, started, runtimeVersion(python, run.path())));
             handedOff = true;
             return results;
         } finally {
@@ -86,6 +93,24 @@ final class PythonJob {
     }
 
     private int execute(Path python, Path folder, List<String> arguments) throws IOException, InterruptedException {
+        return execute(python, folder, arguments, this::append);
+    }
+
+    private String runtimeVersion(Path python, Path folder) throws InterruptedException {
+        if (runtimeVersion == null) {
+            var captured = new StringBuilder();
+            try {
+                int status = execute(python, folder, List.of("--version"), captured::append);
+                runtimeVersion = status == 0 && !captured.toString().isBlank() ? captured.toString().strip() : "Unavailable";
+            } catch (IOException error) {
+                runtimeVersion = "Unavailable";
+            }
+        }
+        return runtimeVersion;
+    }
+
+    private int execute(Path python, Path folder, List<String> arguments, Consumer<String> output)
+            throws IOException, InterruptedException {
         var command = new ArrayList<>(List.of(python.toString(), "-u", "-B", "-X", "utf8"));
         command.addAll(arguments);
         var builder = new ProcessBuilder(command).directory(folder.toFile()).redirectErrorStream(true);
@@ -117,7 +142,7 @@ final class PythonJob {
             try (var reader = new InputStreamReader(current.getInputStream(), StandardCharsets.UTF_8)) {
                 var buffer = new char[4096];
                 for (int count; (count = reader.read(buffer)) >= 0;) {
-                    append(new String(buffer, 0, count));
+                    output.accept(new String(buffer, 0, count));
                     checkCancelled();
                 }
             }

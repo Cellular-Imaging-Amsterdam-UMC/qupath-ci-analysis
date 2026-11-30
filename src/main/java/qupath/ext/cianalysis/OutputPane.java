@@ -5,8 +5,12 @@ import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.collections.FXCollections;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.Dialog;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.SelectionMode;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
@@ -19,12 +23,14 @@ import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.util.StringConverter;
 import qupath.lib.gui.QuPathGUI;
+import qupath.lib.gui.viewer.QuPathViewer;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -44,6 +50,7 @@ final class OutputPane extends VBox {
     private final TextArea text = new TextArea();
     private final Button saveText = new Button("Save…");
     private final Button copyText = new Button("Copy");
+    private final Button archive = new Button("Save Run…");
     private final Tab textTab;
     private final TabPane tabs;
     private final ResultView tables;
@@ -61,6 +68,13 @@ final class OutputPane extends VBox {
         getStyleClass().add("analysis-pane");
         var heading = new Label("Results");
         heading.getStyleClass().add("analysis-section-title");
+        archive.setId("analysis-save-run");
+        archive.setDisable(true);
+        archive.setOnAction(event -> saveRun());
+        var spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        var header = new HBox(8, heading, spacer, archive);
+        header.setAlignment(Pos.CENTER_LEFT);
         context.setWrapText(true);
         context.getStyleClass().add("analysis-muted");
         text.setId("analysis-log");
@@ -85,7 +99,7 @@ final class OutputPane extends VBox {
         tabs.setId("analysis-output-tabs");
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         VBox.setVgrow(tabs, Priority.ALWAYS);
-        getChildren().addAll(heading, context, tabs);
+        getChildren().addAll(header, context, tabs);
     }
 
     void begin(String label) {
@@ -104,11 +118,14 @@ final class OutputPane extends VBox {
 
     void complete(AnalysisResults latest, String label) {
         results = latest;
+        archive.setDisable(false);
         context.setText(label);
         tables.fill(latest.items());
         plots.fill(latest.items());
         images.fill(latest.items());
-        if (latest.exitCode() == 0) {
+        if (latest.provenance().request().has("batch")) {
+            tabs.getSelectionModel().select(tables.tab);
+        } else if (latest.exitCode() == 0) {
             if (!images.items.getItems().isEmpty())
                 tabs.getSelectionModel().select(images.tab);
             else if (!plots.items.getItems().isEmpty())
@@ -121,6 +138,8 @@ final class OutputPane extends VBox {
     void clear() {
         var previous = results;
         results = null;
+        archive.setDisable(true);
+        tables.pendingRow = null;
         tables.fill(List.of());
         plots.fill(List.of());
         images.fill(List.of());
@@ -136,6 +155,49 @@ final class OutputPane extends VBox {
             content.putString(value);
         status.accept(Clipboard.getSystemClipboard().setContent(content)
                 ? "Copied to the clipboard." : "Could not copy to the clipboard.");
+    }
+
+    private void saveRun() {
+        var current = results;
+        if (current == null)
+            return;
+        var dialog = new Dialog<ButtonType>();
+        dialog.setTitle("Save Analysis Run");
+        dialog.initOwner(stage);
+        dialog.setResizable(true);
+        var includeText = new CheckBox("Text output and log");
+        includeText.setSelected(true);
+        var measurements = new CheckBox("Include a copy of the input measurement tables");
+        measurements.setId("analysis-archive-measurements");
+        var selected = new java.util.LinkedHashMap<AnalysisResults.Item, CheckBox>();
+        var options = new VBox(6);
+        for (var item : current.items()) {
+            if (item.path() != null && item.error() == null) {
+                var choice = new CheckBox(item.title());
+                choice.setSelected(true);
+                choice.setWrapText(true);
+                options.getChildren().add(choice);
+                selected.put(item, choice);
+            }
+        }
+        var scroll = new ScrollPane(options);
+        scroll.setFitToWidth(true);
+        scroll.setPrefViewportHeight(Math.clamp(selected.size() * 27, 28, 230));
+        dialog.getDialogPane().setContent(new VBox(9,
+                new Label("The ZIP includes the exact script, input settings, and Python version."),
+                includeText, scroll, measurements));
+        var next = new ButtonType("Choose Location…", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(next, ButtonType.CANCEL);
+        if (dialog.showAndWait().orElse(ButtonType.CANCEL) != next)
+            return;
+        if (results != current) {
+            status.accept("The current run changed. Open Save Run again.");
+            return;
+        }
+        var items = selected.entrySet().stream().filter(entry -> entry.getValue().isSelected()).map(java.util.Map.Entry::getKey).toList();
+        var selection = new RunArchive.Selection(items, includeText.isSelected(), measurements.isSelected());
+        var log = text.getText();
+        save("ci-analysis-run.zip", "Run archive", "*.zip", target -> RunArchive.write(target, current, selection, log));
     }
 
     private void save(String name, String description, String pattern, FileAction action) {
@@ -198,10 +260,14 @@ final class OutputPane extends VBox {
         private final Button save = new Button("Save…");
         private final Button copy = new Button("Copy");
         private final Button navigate = new Button("Show in Viewer");
+        private final CheckBox interactive = new CheckBox("Interactive");
         private final TableView<List<String>> table = new TableView<>();
         private final ImageView imageView = new ImageView();
         private TablePreview preview;
         private Image image;
+        private InteractiveScatter.Data scatterData;
+        private String scatterError;
+        private RowSelection pendingRow;
         private int loadSequence;
 
         ResultView(String label, AnalysisResults.Kind kind) {
@@ -211,6 +277,10 @@ final class OutputPane extends VBox {
             save.setId(prefix + "-save");
             copy.setId(prefix + "-copy");
             navigate.setId(prefix + "-viewer");
+            interactive.setId(prefix + "-interactive");
+            interactive.setVisible(false);
+            interactive.managedProperty().bind(interactive.visibleProperty());
+            interactive.selectedProperty().addListener((value, before, after) -> showGraphic());
             table.setId(prefix + "-table");
             imageView.setId(prefix + "-image");
             items.setMaxWidth(Double.MAX_VALUE);
@@ -231,7 +301,7 @@ final class OutputPane extends VBox {
             body.setMinHeight(100);
             body.getStyleClass().add("analysis-output-body");
             VBox.setVgrow(body, Priority.ALWAYS);
-            var footer = new HBox(6, save, copy, navigate);
+            var footer = new HBox(6, save, copy, navigate, interactive);
             footer.setAlignment(Pos.CENTER_LEFT);
             tab = new Tab(label, new VBox(8, items, info, body, footer));
             items.valueProperty().addListener((value, before, after) -> load(after));
@@ -275,6 +345,9 @@ final class OutputPane extends VBox {
             int sequence = ++loadSequence;
             preview = null;
             image = null;
+            scatterData = null;
+            scatterError = null;
+            interactive.setVisible(false);
             imageView.setImage(null);
             table.getItems().clear();
             table.getColumns().clear();
@@ -303,9 +376,20 @@ final class OutputPane extends VBox {
                             var loaded = new Image(stream);
                             if (loaded.isError())
                                 throw new IOException("The PNG could not be decoded.", loaded.getException());
+                            InteractiveScatter.Data data = null;
+                            String detail = null;
+                            if (item.scatter() != null) {
+                                try {
+                                    data = InteractiveScatter.read(item.scatter());
+                                } catch (IOException | RuntimeException error) {
+                                    detail = PythonJob.describe(error);
+                                }
+                            }
+                            var points = data;
+                            var error = detail;
                             Platform.runLater(() -> {
                                 if (sequence == loadSequence)
-                                    showImage(item, loaded);
+                                    showImage(loaded, points, error);
                             });
                         }
                     }
@@ -333,19 +417,54 @@ final class OutputPane extends VBox {
             info.setText(count + " · " + (data.moreColumns() ? "first " : "") + data.columns().size() + " columns"
                     + (data.moreRows() || data.moreColumns() ? " · Save… exports the full table." : ""));
             body.getChildren().setAll(table);
+            selectPendingRow();
             updateControls();
         }
 
-        private void showImage(AnalysisResults.Item item, Image loaded) {
+        private void showImage(Image loaded, InteractiveScatter.Data data, String error) {
             image = loaded;
             imageView.setImage(image);
+            scatterData = data;
+            scatterError = error;
+            interactive.setVisible(data != null && !data.points().isEmpty());
+            interactive.setSelected(interactive.isVisible());
+            showGraphic();
+            updateControls();
+        }
+
+        private void showGraphic() {
+            var item = items.getValue();
+            if (item == null || image == null)
+                return;
+            if (interactive.isSelected() && scatterData != null && !scatterData.points().isEmpty()) {
+                info.setText(scatterData.points().size() + " points"
+                        + (scatterData.truncated() ? " from the first 1,000 rows" : "") + " · Click a point to locate its row.");
+                body.getChildren().setAll(InteractiveScatter.chart(item.scatter(), scatterData, point -> selectPoint(item, point)));
+                return;
+            }
             var region = item.region();
-            String location = region == null ? "" : " · " + results.input().image.name()
+            String location = region == null ? "" : " · " + imageName(item)
                     + " · X " + region.getX() + ", Y " + region.getY()
                     + " · Z " + (region.getZ() + 1) + ", T " + (region.getT() + 1);
-            info.setText((int) image.getWidth() + " × " + (int) image.getHeight() + " px" + location);
+            String warning = scatterError == null ? "" : " · " + scatterError;
+            info.setText((int) image.getWidth() + " × " + (int) image.getHeight() + " px" + location + warning);
             body.getChildren().setAll(imageView);
-            updateControls();
+        }
+
+        private void selectPendingRow() {
+            var item = items.getValue();
+            if (pendingRow == null || preview == null || item == null || !pendingRow.path().equals(item.path()))
+                return;
+            var selected = pendingRow;
+            pendingRow = null;
+            if (selected.index() >= preview.rows().size())
+                return;
+            var row = preview.rows().get(selected.index());
+            int index = table.getItems().indexOf(row);
+            if (index >= 0) {
+                table.getSelectionModel().clearAndSelect(index);
+                table.scrollTo(index);
+            }
         }
 
         private void updateControls() {
@@ -354,7 +473,7 @@ final class OutputPane extends VBox {
             copy.setDisable(!available);
             var item = items.getValue();
             boolean linked = item != null && (item.region() != null
-                    || (item.idColumn() != null && item.source() != null && results != null && results.input().image != null));
+                    || (item.idColumn() != null && item.source() != null && hasImage(item)));
             navigate.setVisible(linked);
             navigate.setManaged(linked);
             navigate.setDisable(!available || (preview != null && table.getSelectionModel().getSelectedItem() == null));
@@ -379,15 +498,12 @@ final class OutputPane extends VBox {
 
         private void navigate() {
             var item = items.getValue();
-            var current = results;
-            var viewer = qupath.getViewer();
-            if (item == null || current == null || current.input().image == null)
+            if (item == null)
                 return;
-            if (!current.input().image.isOpenIn(qupath, viewer)) {
-                status.accept("Show in Viewer requires the source image open in QuPath.");
-                return;
-            }
             if (item.region() != null) {
+                var viewer = viewerFor(item);
+                if (viewer == null)
+                    return;
                 var region = item.region();
                 viewer.setZPosition(region.getZ());
                 viewer.setTPosition(region.getT());
@@ -395,31 +511,91 @@ final class OutputPane extends VBox {
                         region.getHeight() / Math.max(1, viewer.getView().getHeight() * 0.82));
                 viewer.setDownsampleFactor(Math.max(0.1, fit));
                 viewer.setCenterPixelLocation(region.getX() + region.getWidth() / 2.0, region.getY() + region.getHeight() / 2.0);
+                showInViewer(viewer);
             } else {
                 var row = table.getSelectionModel().getSelectedItem();
                 var column = preview.columns().indexOf(item.idColumn());
                 if (row == null || column < 0)
                     return;
-                try {
-                    var key = AnalysisInput.ObjectKey.parse(item.source(), row.get(column));
-                    if (!current.input().regions(List.of(key)).containsKey(key))
-                        throw new IllegalArgumentException("This row has no object in the measurement snapshot.");
-                    var hierarchy = viewer.getHierarchy();
-                    var candidates = item.source().equals("annotations") ? hierarchy.getAnnotationObjects() : hierarchy.getDetectionObjects();
-                    var object = candidates.stream().filter(key::matches).findFirst().orElse(null);
-                    if (object == null || !object.hasROI())
-                        throw new IllegalArgumentException("This object is no longer in the source image.");
-                    viewer.setSelectedObject(object);
-                    viewer.centerROI(object.getROI());
-                } catch (IllegalArgumentException error) {
-                    status.accept("Could not locate the result object. " + PythonJob.describe(error));
-                    return;
+                showObject(item, item.source(), row.get(column));
+            }
+        }
+    }
+
+    private record RowSelection(Path path, int index) {}
+
+    private void selectPoint(AnalysisResults.Item plot, InteractiveScatter.Point point) {
+        var scatter = plot.scatter();
+        var table = tables.items.getItems().stream().filter(item -> scatter.path().equals(item.path())).findFirst();
+        table.ifPresent(item -> {
+            tables.pendingRow = new RowSelection(item.path(), point.row());
+            tables.items.getSelectionModel().select(item);
+            tables.selectPendingRow();
+        });
+        if (scatter.source() != null && point.id() != null && !point.id().isBlank() && hasImage(plot)) {
+            showObject(plot, scatter.source(), point.id());
+        } else if (table.isPresent()) {
+            status.accept("Selected row " + (point.row() + 1) + " in Tables.");
+        }
+    }
+
+    private boolean hasImage(AnalysisResults.Item item) {
+        return item.origin() != null || (results != null && results.input() != null && results.input().image != null);
+    }
+
+    private String imageName(AnalysisResults.Item item) {
+        if (item.origin() != null)
+            return item.origin().name();
+        return hasImage(item) ? results.input().image.name() : "";
+    }
+
+    private QuPathViewer viewerFor(AnalysisResults.Item item) {
+        var viewer = qupath.getViewer();
+        var origin = item.origin();
+        if (origin != null) {
+            if (origin.isOpenIn(qupath, viewer))
+                return viewer;
+            var project = qupath.getProject();
+            if (project != null && java.util.Objects.equals(project.getPath(), origin.projectPath())) {
+                var entry = project.getImageList().stream().filter(image -> image.getID().equals(origin.entryId())).findFirst();
+                if (entry.isPresent() && qupath.openImageEntry(entry.get())) {
+                    var active = qupath.getViewer();
+                    if (origin.isOpenIn(qupath, active))
+                        return active;
                 }
             }
-            qupath.getStage().toFront();
-            viewer.getView().requestFocus();
-            status.accept("Showing the result in the QuPath viewer.");
+        } else if (hasImage(item) && results.input().image.isOpenIn(qupath, viewer)) {
+            return viewer;
         }
+        status.accept("Show in Viewer requires the source image open in QuPath.");
+        return null;
+    }
+
+    private void showObject(AnalysisResults.Item item, String source, String id) {
+        var viewer = viewerFor(item);
+        if (viewer == null)
+            return;
+        try {
+            var key = AnalysisInput.ObjectKey.parse(source, id);
+            if (item.origin() == null && !results.input().regions(List.of(key)).containsKey(key))
+                throw new IllegalArgumentException("This row has no object in the measurement snapshot.");
+            var hierarchy = viewer.getHierarchy();
+            var candidates = source.equals("annotations") ? hierarchy.getAnnotationObjects() : hierarchy.getDetectionObjects();
+            var object = candidates.stream().filter(key::matches).findFirst().orElse(null);
+            if (object == null || !object.hasROI())
+                throw new IllegalArgumentException("This object is no longer in the source image.");
+            viewer.setSelectedObject(object);
+            viewer.centerROI(object.getROI());
+            showInViewer(viewer);
+        } catch (IllegalArgumentException error) {
+            status.accept("Could not locate the result object. " + PythonJob.describe(error));
+        }
+    }
+
+    private void showInViewer(QuPathViewer viewer) {
+        qupath.getStage().toFront();
+        viewer.getView().requestFocus();
+        status.accept("Showing the result in the QuPath viewer.");
     }
 
     private static int compareCells(String first, String second) {

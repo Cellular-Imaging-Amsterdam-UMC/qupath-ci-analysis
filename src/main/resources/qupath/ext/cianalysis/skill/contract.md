@@ -54,6 +54,35 @@ are `outline` and `fill`. The requested image is downsampled to at most 2,048 pi
 on its longest side. Specify up to 10,000 overlay objects per image. A render
 uses the source image's captured channel and display ranges.
 
+Calibrated QuPath images have a burned-in scale bar by default. Each visible
+overlay contributes its color and optional `label` to the legend. The object's
+classification or source type supplies a default label. Set `"scale_bar": false` or
+`"legend": false` in the image result to switch off that annotation. The
+rendered PNG carries the annotations when saved or copied.
+
+A plot manifest item can also point to its numeric data for an interactive
+scatter view. The PNG remains the file used for Save, Copy, and MCP preview.
+
+```json
+{
+  "kind": "plot",
+  "path": "scatter.png",
+  "title": "Two-channel scatter",
+  "scatter": {
+    "path": "points.csv",
+    "x_column": "Channel 1",
+    "y_column": "Channel 2",
+    "source": "detections",
+    "object_id_column": "Object ID"
+  }
+}
+```
+
+Include `points.csv` as a table result to select its row from the scatter.
+Live object linking also requires a source type and the original object ID.
+The interactive view uses up to 1,000 data rows. For a batch, each script
+invocation receives one project's image in the usual `image` binding.
+
 Results stay in the session until the user saves or copies them. A table's
 Save action exports all records. The preview and clipboard selection are
 limited to rows and columns available in the table view.

@@ -73,6 +73,7 @@ final class AnalysisWindow {
     private final CheckBox selected = new CheckBox("Selected Objects Only");
     private final Button run = new Button("Run");
     private final Button stop = new Button("Stop");
+    private final Button batch = new Button("Run on Selected Images…");
     private final VBox inputs = new VBox(7);
     private final Button mcpButton = new Button("Local MCP…");
     private final OutputPane output;
@@ -83,6 +84,8 @@ final class AnalysisWindow {
     private final ChangeListener<ImageData<BufferedImage>> imageListener = (value, previous, current) -> observeImage(current);
     private final ChangeListener<Project<BufferedImage>> projectListener = (value, before, after) -> {
         disableMcp();
+        if (this.mode == RunMode.BATCH && this.job != null)
+            this.job.cancel();
         updateMcpControls();
         updateScriptName();
     };
@@ -97,7 +100,7 @@ final class AnalysisWindow {
     private PythonJob job;
     private McpSession mcp;
     private McpDialogs mcpDialog;
-    private boolean mcpRun;
+    private RunMode mode;
     private boolean closed;
 
     AnalysisWindow(QuPathGUI qupath, Runnable onClosed) {
@@ -175,7 +178,7 @@ final class AnalysisWindow {
         scriptName.getStyleClass().add("analysis-muted");
         scripts.setId("analysis-project-scripts");
         scripts.setOnShowing(event -> listScripts());
-        var tools = new FlowPane(6, 6, scripts,
+        var tools = new FlowPane(6, 6, scripts, examples(),
                 button("New", "analysis-new", () -> { if (canReplaceScript()) loadScript(null, STARTER); }),
                 button("Import…", "analysis-import", this::importScript),
                 button("Save", "analysis-script-save", () -> saveScript(false)),
@@ -186,6 +189,25 @@ final class AnalysisWindow {
         panel.setMinWidth(390);
         panel.getStyleClass().add("analysis-pane");
         return panel;
+    }
+
+    private MenuButton examples() {
+        var menu = new MenuButton("Start from Example");
+        menu.setId("analysis-examples");
+        addExample(menu, "Mean intensity by annotation", "annotation-intensity.py");
+        addExample(menu, "Counts by classification", "counts-by-class.py");
+        addExample(menu, "Two-channel scatter", "channel-scatter.py");
+        addExample(menu, "Classification overlays", "class-overlays.py");
+        return menu;
+    }
+
+    private void addExample(MenuButton menu, String title, String resource) {
+        var item = new MenuItem(title);
+        item.setOnAction(event -> {
+            if (canReplaceScript())
+                loadScript(null, AnalysisAssets.text("examples/" + resource));
+        });
+        menu.getItems().add(item);
     }
 
     private VBox inputPane() {
@@ -218,6 +240,8 @@ final class AnalysisWindow {
         run.setId("analysis-run");
         run.getStyleClass().add("analysis-primary");
         run.setOnAction(event -> start());
+        batch.setId("analysis-run-batch");
+        batch.setOnAction(event -> chooseBatch());
         stop.setId("analysis-stop");
         stop.setDisable(true);
         stop.setOnAction(event -> {
@@ -232,7 +256,9 @@ final class AnalysisWindow {
         sourceInfo.getStyleClass().add("analysis-muted");
         var spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        var row = new HBox(8, new Label("Input"), source, spacer, run, stop);
+        var row = new HBox(8, new Label("Input"), source,
+                button("Input Preview…", "analysis-input-preview", () -> AnalysisDialogs.preview(stage, () -> capture(false))),
+                spacer, batch, run, stop);
         row.setAlignment(Pos.CENTER_LEFT);
         inputs.getStyleClass().add("analysis-source");
         inputs.getChildren().setAll(row, live, file, sourceInfo);
@@ -339,20 +365,54 @@ final class AnalysisWindow {
     }
 
     private void startScript(String code, String name, McpSession.Inputs selection, RunCompletion completion) throws IOException {
+        requireReady(code);
+        var python = pythonInterpreter();
+        var input = selection == null ? capture(true) : captureMcpInput(selection, true);
+        launch(name + " · " + input.label, selection == null ? RunMode.SINGLE : RunMode.MCP,
+                current -> current.run(python, code, input), completion);
+    }
+
+    private void chooseBatch() {
+        var project = qupath.getProject();
+        if (project == null || project.getImageList().isEmpty()) {
+            message("Open a project with images first.");
+            return;
+        }
+        AnalysisDialogs.batch(stage, project.getImageList(), annotations.isSelected(), detections.isSelected(),
+                (images, useAnnotations, useDetections) -> {
+                    try {
+                        if (project != qupath.getProject())
+                            throw new IOException("The active project changed. Choose its images again.");
+                        var code = editor.getText();
+                        requireReady(code);
+                        var python = pythonInterpreter();
+                        launch(scriptLabel() + " · " + images.size() + " project images", RunMode.BATCH,
+                                current -> BatchAnalysis.run(current, python, code, project.getPath(),
+                                        images, useAnnotations, useDetections),
+                                (state, results, messages) -> {});
+                    } catch (IOException | RuntimeException error) {
+                        message(PythonJob.describe(error));
+                    }
+                });
+    }
+
+    private void requireReady(String code) throws IOException {
         if (job != null)
             throw new IOException("A Python script is already running.");
         if (code.isBlank())
             throw new IOException("The script is empty.");
-        var python = pythonInterpreter();
-        var input = selection == null ? capture(true) : captureMcpInput(selection, true);
+    }
+
+    private void launch(String title, RunMode mode, JobAction action, RunCompletion completion) {
         var current = new PythonJob();
         job = current;
-        mcpRun = selection != null;
+        this.mode = mode;
         if (mcp != null)
             mcp.clearResults();
         run.setDisable(true);
+        batch.setDisable(true);
         stop.setDisable(false);
-        var label = name + " · " + input.label + " · " + LocalTime.now().format(TIME);
+        var label = title + " · " + LocalTime.now().format(TIME);
         output.begin(label);
         message("Running…");
         pollLog.playFromStart();
@@ -360,7 +420,7 @@ final class AnalysisWindow {
             AnalysisResults result = null;
             Throwable failure = null;
             try {
-                result = current.run(python, code, input);
+                result = action.run(current);
             } catch (IOException | InterruptedException | RuntimeException error) {
                 failure = error;
             }
@@ -395,15 +455,18 @@ final class AnalysisWindow {
             state = "failed";
         } else {
             output.complete(result, label);
-            message(result.exitCode() == 0 ? "Finished." : "Python exited with an error. See Text for details.");
+            message(result.exitCode() == 0 ? "Finished."
+                    : mode == RunMode.BATCH ? "Finished with errors. See Batch status and Text."
+                    : "Python exited with an error. See Text for details.");
             state = result.exitCode() == 0 ? "finished" : "failed";
         }
         flushLog();
         pollLog.stop();
         job = null;
-        mcpRun = false;
+        mode = null;
         completion.finished(state, result, current.logText());
         run.setDisable(false);
+        batch.setDisable(false);
         stop.setDisable(true);
     }
 
@@ -585,7 +648,7 @@ final class AnalysisWindow {
         if (mcp != null) {
             mcp.close();
             mcp = null;
-            if (mcpRun && job != null)
+            if (mode == RunMode.MCP && job != null)
                 job.cancel();
             updateMcpControls();
             mcpEvent("Local MCP disabled");
@@ -636,6 +699,13 @@ final class AnalysisWindow {
     interface RunCompletion {
         void finished(String status, AnalysisResults results, String messages);
     }
+
+    @FunctionalInterface
+    private interface JobAction {
+        AnalysisResults run(PythonJob job) throws IOException, InterruptedException;
+    }
+
+    private enum RunMode { SINGLE, MCP, BATCH }
 
     private void dispose() {
         closed = true;

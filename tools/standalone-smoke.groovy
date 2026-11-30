@@ -154,6 +154,30 @@ try {
     }
     println 'PASS: shipped starter produced results for both live sources in the installed GUI.'
 
+    onFx {
+        assert control('analysis-examples').items*.text == ['Mean intensity by annotation', 'Counts by classification',
+                'Two-channel scatter', 'Classification overlays']
+        control('analysis-examples').items.first().fire()
+        assert control('analysis-editor').text.contains('MEASUREMENT_COLUMNS = ()')
+        control('analysis-input-preview').fire()
+    }
+    def inputPreview = waitFor('optional modeless input preview') { findStage('Input Preview') }
+    waitFor('input preview counts and columns') {
+        def previewText = inputPreview.scene.lookup('#analysis-input-preview-text').text
+        previewText.contains('annotations · 1 object ·') && previewText.contains('Marker µm')
+    }
+    onFx {
+        assert !control('analysis-run').disabled
+        inputPreview.hide()
+        control('analysis-annotations').selected = false
+        control('analysis-detections').selected = false
+        control('analysis-run').fire()
+        assert !control('analysis-run').disabled
+        assert status().contains('Choose Annotations, Detections, or both.')
+        control('analysis-annotations').selected = true
+        control('analysis-detections').selected = true
+    }
+
     def overlayScript = '''
 import json
 import pathlib
@@ -172,16 +196,22 @@ assert table["Marker µm"].isna().sum() == 1
 hit = table.loc[table["Marker µm"].idxmax()]
 assert hit["Name"] == "Célula α"
 assert abs(hit["Marker µm"] - 12.3456789) < 1e-5
+table = table.sort_values("Marker µm", ascending=False, na_position="last").reset_index(drop=True)
+table["Plot X"] = range(1, len(table) + 1)
+table["Plot Y"] = range(11, 11 + len(table))
 table.to_csv(output / "table.csv", index=False)
 plt.plot([0, 1], [1, 0])
 plt.savefig(output / "plot.png")
 shutil.copyfile(output / "plot.png", output / "generated.png")
-key = {"source": "detections", "object_id": hit["Object ID"], "mode": "fill", "color": "#ff0000"}
+key = {"source": "detections", "object_id": hit["Object ID"], "mode": "fill", "color": "#ff0000", "label": "Positive"}
 r = {"x": 31, "y": 37, "width": 150, "height": 130, "z": 0, "t": 0}
 parts = [
     {"kind":"table", "path":"table.csv", "title":"Objects", "source":"detections", "object_id_column":"Object ID"},
     {"kind":"image", "path":"generated.png", "title":"Script image"},
+    {"kind":"plot", "path":"plot.png", "title":"Linked scatter", "scatter":
+        {"path":"table.csv", "x_column":"Plot X", "y_column":"Plot Y", "source":"detections", "object_id_column":"Object ID"}},
     {"kind":"qupath_image", "title":"Overlay", "region":r, "overlays":[key]},
+    {"kind":"qupath_image", "title":"Undecorated", "region":r, "overlays":[key], "scale_bar":False, "legend":False},
     {"kind":"qupath_image", "title":"Base", "region":r},
     {"kind":"qupath_image", "title":"Invalid plane", "region":dict(r, z=999)},
 ]
@@ -202,9 +232,15 @@ print("Four output types verified")
     }
     def overlay = selectImage('Overlay')
     def base = selectImage('Base')
+    def undecorated = selectImage('Undecorated')
     assert overlay.width == 150 && overlay.height == 130
     assert overlay.pixelReader.getArgb(23, 20) != base.pixelReader.getArgb(23, 20)
     assert overlay.pixelReader.getArgb(80, 85) == base.pixelReader.getArgb(80, 85)
+    assert data.server.pixelCalibration.hasPixelSizeMicrons()
+    assert (100..<126).any { int y -> (3..<69).any { int x ->
+        overlay.pixelReader.getArgb(x, y) != undecorated.pixelReader.getArgb(x, y) } }
+    assert (100..<126).any { int y -> (80..<147).any { int x ->
+        overlay.pixelReader.getArgb(x, y) != undecorated.pixelReader.getArgb(x, y) } }
     assert first.pathClass == PathClass.fromString('Positive')
     assert data.hierarchy.detectionObjects.size() == 2
     assert selectImage('Script image').width > 0
@@ -239,6 +275,7 @@ print("Four output types verified")
     def savedImage = work.resolve('rendered-overlay.png')
     writer.invoke(null, imageResult, savedImage)
     assert ImageIO.read(savedImage.toFile()).getRGB(23, 20) == overlay.pixelReader.getArgb(23, 20)
+    assert ImageIO.read(savedImage.toFile()).getRGB(26, 111) == overlay.pixelReader.getArgb(26, 111)
 
     show('Tables')
     waitFor('table rows') { control('analysis-tables-table')?.items?.size() == 2 }
@@ -254,6 +291,23 @@ print("Four output types verified")
         assert !control('analysis-tables-save').disabled
     }
     show('Plots')
+    waitFor('interactive scatter with points') {
+        control('analysis-interactive-chart')?.data?.first()?.data?.first()?.node != null
+    }
+    onFx {
+        gui.viewer.setSelectedObject(null)
+        def linkedTable = field(field(pane, 'tables'), 'table')
+        linkedTable.selectionModel.clearSelection()
+        def chart = control('analysis-interactive-chart')
+        def point = chart.data.first().data.first().node
+        point.fireEvent(new javafx.scene.input.MouseEvent(javafx.scene.input.MouseEvent.MOUSE_CLICKED,
+                0, 0, 0, 0, javafx.scene.input.MouseButton.PRIMARY, 1,
+                false, false, false, false, false, false, false, false, false, false, null))
+        assert gui.viewer.selectedObject == first
+        assert linkedTable.selectionModel.selectedItem.contains(first.ID.toString())
+        assert control('analysis-plots-interactive').selected
+        control('analysis-plots-interactive').selected = false
+    }
     waitFor('plot loaded') { control('analysis-plots-image')?.image }
     onFx {
         control('analysis-plots-copy').fire()
@@ -265,6 +319,26 @@ print("Four output types verified")
         assert Clipboard.systemClipboard.string.contains('Four output types verified')
     }
     println 'PASS: Images displays native overlay and Python PNG; pixel, clipboard, and viewer checks passed for the four tabs.'
+    onFx { assert !control('analysis-save-run').disabled }
+    def runArchive = loader.loadClass('qupath.ext.cianalysis.RunArchive')
+    def archiveSelection = loader.loadClass('qupath.ext.cianalysis.RunArchive$Selection')
+    def archiveOptions = archiveSelection.getDeclaredConstructor(List.class, boolean.class, boolean.class)
+    assert archiveOptions.trySetAccessible()
+    def exactRun = field(pane, 'results')
+    def archiveWriter = runArchive.getDeclaredMethod('write', Path.class, exactRun.class, archiveSelection, String.class)
+    assert archiveWriter.trySetAccessible()
+    def chosenArtifacts = exactRun.items().findAll { it.title() in ['Linked scatter', 'Overlay'] }
+    def zipPath = work.resolve('saved-run.zip')
+    archiveWriter.invoke(null, zipPath, exactRun, archiveOptions.newInstance(chosenArtifacts, true, true), onFx(log))
+    new java.util.zip.ZipFile(zipPath.toFile()).withCloseable { zip ->
+        assert zip.getInputStream(zip.getEntry('script.py')).getText('UTF-8') == overlayScript
+        def zipManifest = new com.google.gson.Gson().fromJson(zip.getInputStream(zip.getEntry('run.json')).getText('UTF-8'), Map)
+        assert zipManifest.python_version.startsWith('Python 3.12')
+        assert zipManifest.artifacts*.title.toSet() == ['Overlay','Linked scatter'].toSet()
+        assert zip.getEntry('input/detections.tsv') && zip.getEntry('text.txt')
+        assert zipManifest.artifacts.find { it.title == 'Linked scatter' }.scatter
+    }
+    println 'PASS: optional input preview, example menu, linked scatter, PNG scale and legend, and run archive.'
 
     def stackServer = ImageServers.buildServer(Path.of(System.getenv('CI_ANALYSIS_TEST_STACK')).toUri())
     assert stackServer.nZSlices() == 2 && stackServer.nTimepoints() == 2
@@ -533,7 +607,8 @@ time.sleep(60)
         assert context.sources.file.columns.contains('Marker µm')
         assert !context.toString().contains('Field 01')
         assert context.script_contract.contains('sys.argv[1]')
-        assert tool('get_context', [sources: ['annotations'], selected_only: false]).sources.annotations.columns.contains('Marker µm')
+        def liveContext = tool('get_context', [sources: ['annotations'], selected_only: false]).sources.annotations
+        assert liveContext.columns.contains('Marker µm') && liveContext.rows == 1
         assert tool('list_scripts', [:]).scripts.contains('example.py')
         assert tool('read_script', [name: '../example.py'], true).contains('simple .py filename')
 
@@ -578,6 +653,40 @@ time.sleep(60)
         def failure = tool('get_results', [request_id: failedRun.request_id])
         assert failure.status == 'failed' && failure.text.contains('RuntimeError: MCP test error')
         assert tool('get_results', [request_id: run.request_id]).output_available == false
+
+        onFx {
+            def firstEntry = project.getEntry(data)
+            def stackEntry = project.getEntry(stack)
+            def extra = PathObjects.createAnnotationObject(ROIs.createRectangleROI(27, 28, 40, 34, ImagePlane.getDefaultPlane()))
+            extra.measurementList.put('Another measurement', 7.5)
+            stack.hierarchy.addObject(extra)
+            firstEntry.saveImageData(data)
+            stackEntry.saveImageData(stack)
+            edit(exampleSource)
+            control('analysis-annotations').selected = true
+            control('analysis-detections').selected = false
+            control('analysis-run-batch').fire()
+        }
+        def batchPicker = waitFor('batch image picker') { findStage('Run on Selected Images') }
+        onFx {
+            def list = batchPicker.scene.lookup('#analysis-batch-images')
+            assert list.items.size() >= 2
+            list.selectionModel.selectIndices(0, 1)
+            batchPicker.scene.lookup('#analysis-batch-confirm').fire()
+        }
+        finished()
+        onFx { assert status() == 'Finished.' : log() }
+        def batchOutput = field(pane, 'results')
+        assert batchOutput.children().size() == 2
+        assert batchOutput.items().any { it.title() == 'Batch status' }
+        def combined = batchOutput.items().find { it.title() == 'Combined · Measurement preview' }
+        assert combined != null && combined.error() == null
+        def combinedLines = Files.readAllLines(combined.path())
+        assert combinedLines.size() == 3
+        assert combinedLines.first().startsWith('Project Image,Project Entry ID,')
+        assert combinedLines[1] != combinedLines[2]
+        assert batchOutput.items().count { it.kind().toString() == 'IMAGE' } == 4
+        println 'PASS: batch image picker, per-image status, combined table, and batch PNG rendering.'
 
         def realProjectFile = System.getenv('CI_ANALYSIS_SMOKE_PROJECT_COPY')
         if (realProjectFile) {
@@ -657,7 +766,7 @@ time.sleep(60)
             ImageIO.write(SwingFXUtils.fromFXImage(stage.scene.root.snapshot(null, null), null), 'PNG', work.resolve('dark-theme.png').toFile())
         }
     }
-    onFx { stage.fireEvent(new javafx.stage.WindowEvent(stage, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST)) }
+    onFx { stage.hide() }
     waitFor('temporary result cleanup') {
         def directories = work.resolve('qupath-ci-analysis')
         if (!Files.isDirectory(directories))

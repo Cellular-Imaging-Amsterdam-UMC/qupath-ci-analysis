@@ -95,7 +95,7 @@ def dispatch(method, params, session):
         return {
             "protocolVersion": requested if requested in VERSIONS else VERSIONS[0],
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "qupath-ci-analysis", "version": "0.3.0"},
+            "serverInfo": {"name": "qupath-ci-analysis", "version": "0.4.0"},
             "instructions": (
                 "Use get_context for the QuPath CI Analysis script contract and exact column names. "
                 "The built-in contract covers QuPath annotation and detection tables. "

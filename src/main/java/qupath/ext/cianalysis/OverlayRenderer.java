@@ -44,11 +44,17 @@ final class OverlayRenderer {
         if (rois.size() != keys.size())
             throw new IOException("An image request refers to an object without a captured ROI. Use IDs from the selected measurement sources.");
         var region = region(image, crop, annotation == null ? null : rois.get(annotation));
+        boolean showLegend = AnalysisResults.flag(request, "legend", true);
+        var classes = showLegend ? input.classifications(styles.stream().filter(style -> style.label() == null)
+                .map(Style::key).toList()) : java.util.Map.<AnalysisInput.ObjectKey, String>of();
         var layers = new ArrayList<Layer>(styles.size());
         for (var style : styles) {
             var roi = rois.get(style.key());
-            if (roi.getZ() == region.getZ() && roi.getT() == region.getT())
-                layers.add(new Layer(roi, style.color(), style.fill()));
+            if (roi.getZ() == region.getZ() && roi.getT() == region.getT()) {
+                var label = style.label() == null ? classes.getOrDefault(style.key(),
+                        style.key().source().equals("annotations") ? "Annotations" : "Detections") : style.label();
+                layers.add(new Layer(roi, style.color(), style.fill(), label));
+            }
         }
         if (!styles.isEmpty() && layers.isEmpty())
             throw new IOException("The requested overlays are on a different Z or T plane.");
@@ -60,6 +66,16 @@ final class OverlayRenderer {
                 .settings(image.settings()).layers(overlay).downsamples(downsample).build()) {
             var buffer = server.readRegion(RegionRequest.createInstance(server.getPath(), downsample, region));
             job.checkCancelled();
+            if (buffer != null) {
+                var calibration = image.data().getServer().getPixelCalibration();
+                double pixelSize = AnalysisResults.flag(request, "scale_bar", true) && calibration.hasPixelSizeMicrons()
+                        ? calibration.getPixelWidthMicrons() * region.getWidth() / buffer.getWidth() : Double.NaN;
+                var legend = showLegend
+                        ? layers.stream().filter(layer -> intersects(layer.roi(), region, 0))
+                                .map(layer -> new ImageDecorations.Legend(layer.label(), layer.color())).distinct().toList()
+                        : List.<ImageDecorations.Legend>of();
+                ImageDecorations.draw(buffer, pixelSize, legend);
+            }
             if (buffer == null || !ImageIO.write(buffer, "PNG", output.toFile()))
                 throw new IOException("QuPath could not render the requested image.");
         } catch (IOException | InterruptedException error) {
@@ -84,7 +100,11 @@ final class OverlayRenderer {
             var color = AnalysisResults.string(style, "color", "#41D69A");
             if (!color.matches("#[0-9a-fA-F]{6}"))
                 throw new IllegalArgumentException("Overlay colors must use #RRGGBB.");
-            styles.add(new Style(key, Color.decode(color), mode.equals("fill")));
+            var label = AnalysisResults.string(style, "label", null);
+            if (label != null && label.isBlank())
+                throw new IllegalArgumentException("Overlay label must contain text.");
+            styles.add(new Style(key, Color.decode(color), mode.equals("fill"),
+                    label == null ? null : label.strip().substring(0, Math.min(256, label.strip().length()))));
         }
         return styles;
     }
@@ -119,10 +139,7 @@ final class OverlayRenderer {
                     return;
                 var roi = layer.roi();
                 double margin = 4 * scale;
-                if (roi.getBoundsX() > tile.getX() + tile.getWidth() + margin
-                        || roi.getBoundsY() > tile.getY() + tile.getHeight() + margin
-                        || roi.getBoundsX() + roi.getBoundsWidth() < tile.getX() - margin
-                        || roi.getBoundsY() + roi.getBoundsHeight() < tile.getY() - margin)
+                if (!intersects(roi, tile, margin))
                     continue;
                 var color = layer.color();
                 if (roi.isPoint()) {
@@ -144,6 +161,13 @@ final class OverlayRenderer {
         }
     }
 
-    private record Style(AnalysisInput.ObjectKey key, Color color, boolean fill) {}
-    private record Layer(ROI roi, Color color, boolean fill) {}
+    private static boolean intersects(ROI roi, ImageRegion tile, double margin) {
+        return roi.getBoundsX() <= tile.getX() + tile.getWidth() + margin
+                && roi.getBoundsY() <= tile.getY() + tile.getHeight() + margin
+                && roi.getBoundsX() + roi.getBoundsWidth() >= tile.getX() - margin
+                && roi.getBoundsY() + roi.getBoundsHeight() >= tile.getY() - margin;
+    }
+
+    private record Style(AnalysisInput.ObjectKey key, Color color, boolean fill, String label) {}
+    private record Layer(ROI roi, Color color, boolean fill, String label) {}
 }

@@ -9,6 +9,7 @@ import qupath.lib.gui.viewer.QuPathViewer;
 import qupath.lib.images.ImageData;
 import qupath.lib.objects.PathObject;
 import qupath.lib.objects.hierarchy.events.PathObjectHierarchyListener;
+import qupath.lib.projects.ProjectImageEntry;
 import qupath.lib.roi.interfaces.ROI;
 
 import java.awt.image.BufferedImage;
@@ -29,6 +30,7 @@ final class AnalysisInput implements AutoCloseable {
     private final Path file;
     private final DelimitedText.Separator separator;
     private final List<ObjectTable> tables;
+    private final boolean selectedOnly;
     private final PathObjectHierarchyListener listener;
     private final AtomicBoolean listenerClosed = new AtomicBoolean();
     private final AtomicBoolean changed = new AtomicBoolean();
@@ -36,19 +38,20 @@ final class AnalysisInput implements AutoCloseable {
     final LiveImage image;
 
     private AnalysisInput(String label, Path file, DelimitedText.Separator separator,
-                          LiveImage image, List<ObjectTable> tables, boolean watchChanges) {
+                          LiveImage image, List<ObjectTable> tables, boolean selectedOnly, boolean watchChanges) {
         this.label = label;
         this.file = file;
         this.separator = separator;
         this.image = image;
         this.tables = tables;
+        this.selectedOnly = selectedOnly;
         listener = watchChanges && image != null ? event -> changed.set(true) : null;
         if (listener != null)
             image.data().getHierarchy().addListener(listener);
     }
 
     static AnalysisInput fromFile(Path file, DelimitedText.Separator separator) {
-        return new AnalysisInput(file.getFileName().toString(), file, separator, null, List.of(), false);
+        return new AnalysisInput(file.getFileName().toString(), file, separator, null, List.of(), false, false);
     }
 
     static AnalysisInput fromViewer(QuPathGUI qupath, boolean annotations, boolean detections,
@@ -57,18 +60,6 @@ final class AnalysisInput implements AutoCloseable {
         var data = viewer == null ? null : viewer.getImageData();
         if (data == null)
             throw new IOException("Open an image in QuPath first.");
-        if (!annotations && !detections)
-            throw new IOException("Choose Annotations, Detections, or both.");
-
-        var hierarchy = data.getHierarchy();
-        var selection = selected ? List.copyOf(hierarchy.getSelectionModel().getSelectedObjects()) : List.<PathObject>of();
-        var tables = new ArrayList<ObjectTable>();
-        if (annotations)
-            tables.add(table("annotations", selected ? selection.stream().filter(PathObject::isAnnotation).toList()
-                    : hierarchy.getAnnotationObjects(), selected, watchChanges));
-        if (detections)
-            tables.add(table("detections", selected ? selection.stream().filter(PathObject::isDetection).toList()
-                    : hierarchy.getDetectionObjects(), selected, watchChanges));
         var label = qupath.getDisplayedImageName(data);
         var settings = watchChanges ? DisplaySettingUtils.displayToSettings(viewer.getImageDisplay(), "CI Analysis") : null;
         var project = qupath.getProject();
@@ -76,7 +67,31 @@ final class AnalysisInput implements AutoCloseable {
         var projectPath = project == null ? null : project.getPath();
         var image = new LiveImage(data, label, viewer.getZPosition(), viewer.getTPosition(), settings,
                 projectPath, entry == null ? null : entry.getID(), data.getServerPath());
-        return new AnalysisInput(label, null, null, image, List.copyOf(tables), watchChanges);
+        return fromImage(image, annotations, detections, selected, watchChanges, watchChanges);
+    }
+
+    static AnalysisInput fromProjectEntry(Path projectPath, ProjectImageEntry<BufferedImage> entry,
+                                          ImageData<BufferedImage> data, boolean annotations, boolean detections)
+            throws IOException {
+        var image = new LiveImage(data, entry.getImageName(), 0, 0, null, projectPath, entry.getID(), data.getServerPath());
+        return fromImage(image, annotations, detections, false, true, false);
+    }
+
+    private static AnalysisInput fromImage(LiveImage image, boolean annotations, boolean detections,
+                                           boolean selected, boolean captureRois, boolean watchChanges) throws IOException {
+        if (!annotations && !detections)
+            throw new IOException("Choose Annotations, Detections, or both.");
+
+        var hierarchy = image.data().getHierarchy();
+        var selection = selected ? List.copyOf(hierarchy.getSelectionModel().getSelectedObjects()) : List.<PathObject>of();
+        var tables = new ArrayList<ObjectTable>();
+        if (annotations)
+            tables.add(table("annotations", selected ? selection.stream().filter(PathObject::isAnnotation).toList()
+                    : hierarchy.getAnnotationObjects(), selected, captureRois));
+        if (detections)
+            tables.add(table("detections", selected ? selection.stream().filter(PathObject::isDetection).toList()
+                    : hierarchy.getDetectionObjects(), selected, captureRois));
+        return new AnalysisInput(image.name(), null, null, image, List.copyOf(tables), selected, watchChanges);
     }
 
     private static ObjectTable table(String source, Collection<PathObject> objects, boolean selected, boolean captureRois)
@@ -111,7 +126,9 @@ final class AnalysisInput implements AutoCloseable {
             if (length != Files.size(copied) || !modified.equals(Files.getLastModifiedTime(file)))
                 throw new IOException("The measurement file changed while copying it. Run again to read the latest version.");
             var preview = DelimitedText.inspect(copied, separator);
-            sources.add("file", sourceReference(copied, root, preview.separator().character, "utf-8-sig"));
+            var reference = sourceReference(copied, root, preview.separator().character, "utf-8-sig");
+            reference.add("columns", new com.google.gson.Gson().toJsonTree(preview.columns()));
+            sources.add("file", reference);
         }
         for (var table : tables) {
             var path = input.resolve(table.source() + ".tsv");
@@ -137,14 +154,23 @@ final class AnalysisInput implements AutoCloseable {
                     row.clear();
                 }
             }
-            sources.add(table.source(), sourceReference(path, root, '\t', "utf-8"));
+            var reference = sourceReference(path, root, '\t', "utf-8");
+            reference.addProperty("rows", table.objects().size());
+            reference.add("columns", new com.google.gson.Gson().toJsonTree(columns));
+            sources.add(table.source(), reference);
         }
         requireStable();
         var request = new JsonObject();
         request.addProperty("version", 1);
+        request.addProperty("input_label", label);
         request.add("sources", sources);
-        if (image != null)
-            request.add("image", image.describe());
+        if (image != null) {
+            var imageInfo = image.describe();
+            imageInfo.addProperty("name", image.name());
+            imageInfo.addProperty("project_entry_id", image.entryId());
+            imageInfo.addProperty("selected_only", selectedOnly);
+            request.add("image", imageInfo);
+        }
         return request;
     }
 
@@ -163,6 +189,13 @@ final class AnalysisInput implements AutoCloseable {
                     .toList());
         }
         return schema;
+    }
+
+    Map<String, Integer> objectCounts() {
+        var counts = new LinkedHashMap<String, Integer>();
+        for (var table : tables)
+            counts.put(table.source(), table.objects().size());
+        return counts;
     }
 
     private ObservableMeasurementTableData model(ObjectTable table) {
@@ -205,6 +238,22 @@ final class AnalysisInput implements AutoCloseable {
         return regions;
     }
 
+    Map<ObjectKey, String> classifications(Collection<ObjectKey> requested) {
+        if (requested.isEmpty())
+            return Map.of();
+        var keys = java.util.Set.copyOf(requested);
+        var values = new HashMap<ObjectKey, String>();
+        for (var table : tables) {
+            for (var object : table.objects()) {
+                var key = new ObjectKey(table.source(), object.getID());
+                var classification = object.getPathClass();
+                if (classification != null && keys.contains(key))
+                    values.put(key, classification.toString());
+            }
+        }
+        return values;
+    }
+
     @Override
     public void close() {
         if (listener != null && listenerClosed.compareAndSet(false, true))
@@ -239,13 +288,27 @@ final class AnalysisInput implements AutoCloseable {
             info.addProperty("t", t);
             info.addProperty("z_slices", server.nZSlices());
             info.addProperty("timepoints", server.nTimepoints());
+            var calibration = server.getPixelCalibration();
+            if (calibration.hasPixelSizeMicrons()) {
+                info.addProperty("pixel_width_um", calibration.getPixelWidthMicrons());
+                info.addProperty("pixel_height_um", calibration.getPixelHeightMicrons());
+            }
             return info;
         }
 
         boolean isOpenIn(QuPathGUI qupath, QuPathViewer viewer) {
             var displayed = viewer == null ? null : viewer.getImageData();
-            if (displayed == data)
-                return true;
+            return displayed == data || reference().isOpenIn(qupath, viewer);
+        }
+
+        ImageReference reference() {
+            return new ImageReference(name, projectPath, entryId, serverPath);
+        }
+    }
+
+    record ImageReference(String name, Path projectPath, String entryId, String serverPath) {
+        boolean isOpenIn(QuPathGUI qupath, QuPathViewer viewer) {
+            var displayed = viewer == null ? null : viewer.getImageData();
             var project = qupath.getProject();
             if (displayed == null || project == null || projectPath == null || entryId == null
                     || !projectPath.equals(project.getPath()) || !serverPath.equals(displayed.getServerPath()))

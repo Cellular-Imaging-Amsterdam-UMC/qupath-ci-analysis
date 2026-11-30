@@ -8,7 +8,7 @@ annotation and detection overlays.
 ## Install
 
 Use QuPath 0.7.0 and enable the extension by copying
-`qupath-ci-analysis-0.3.0.jar` into your QuPath extensions directory. Keep one
+`qupath-ci-analysis-0.4.0.jar` into your QuPath extensions directory. Keep one
 CI Analysis JAR in that directory.
 Restart QuPath and choose **Extensions → CI Analysis → Open Analysis…**.
 
@@ -39,6 +39,32 @@ a histogram when numeric measurements are available, and can render
 QuPath object outlines. View the [script contract](src/main/resources/qupath/ext/cianalysis/skill/contract.md)
 for custom outputs, including filled overlays, overview images, annotation
 crops, and Python-generated PNGs.
+
+### Preview, examples, and run archives
+
+- **Input Preview…** shows the selected source, live object counts, and exact
+  column names. **Run** uses the current input directly and reports input or
+  Python errors in CI Analysis.
+- **Start from Example** opens an editable Python script for annotation intensity,
+  classification counts, a linked two-channel scatter, or class overlays.
+- **Save Run…** exports a ZIP with the exact script text, the original request,
+  Python version, and the selected results. Select **Include a copy of the input
+  measurement tables** to include the captured measurement data.
+- In a linked scatter plot, clicking a point selects its row in **Tables** and
+  locates the corresponding QuPath object. The **Interactive** toggle switches
+  between the point view and the script's PNG. The first 1,000 rows supply points
+  for the interactive preview.
+- A QuPath-rendered PNG includes a scale bar when the source has physical pixel
+  calibration and a legend for visible overlays. Use overlay labels to name
+  classes. The PNG includes these elements when saved or copied.
+
+### Batch analysis
+
+**Run on Selected Images…** runs the current script once per chosen project
+image with its saved annotations or detections. The **Batch status** table and
+the Text tab report progress and errors per image. Tables with matching titles
+are combined with project image and entry ID columns. Individual outputs are
+available in the result menu, and linked results can open their source image.
 
 ## AI Help
 
@@ -105,8 +131,9 @@ its previous contents.
   -Image "C:\path\to\test-image.ome.tif" -Isolated
 ```
 
-The test exercises the stdio adapter against QuPath, including the modeless
-activity log, automatic save and run, revision checks, all result types, and
-session cleanup when a project changes.
+The test exercises the stdio adapter against QuPath, including automatic save
+and run, revision checks, result inspection, and project changes. The GUI
+checks include input previews, examples, linked scatter points, run archives,
+calibrated PNG decorations, and a multi-image batch.
 
 See [the development plan](PLAN.md) for the runtime and workflow decisions.

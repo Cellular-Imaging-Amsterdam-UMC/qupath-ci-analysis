@@ -99,8 +99,16 @@ final class McpSession implements AutoCloseable {
         if (input != null) {
             try (input) {
                 var bounded = new LinkedHashMap<String, Object>();
-                input.schema(false).forEach((key, fields) -> bounded.put(key, Map.of(
-                        "columns", fields.stream().limit(512).toList(), "truncated", fields.size() > 512)));
+                var counts = input.objectCounts();
+                input.schema(false).forEach((key, fields) -> {
+                    var overview = new LinkedHashMap<String, Object>();
+                    overview.put("columns", fields.stream().limit(512).toList());
+                    overview.put("truncated", fields.size() > 512);
+                    if (counts.containsKey(key))
+                        overview.put("rows", counts.get(key));
+                    bounded.put(key, overview);
+                });
+                context.addProperty("input_label", input.label);
                 context.add("sources", GSON.toJsonTree(bounded));
             } catch (IOException error) {
                 context.addProperty("input_status", "QuPath could not read the selected input schema.");
@@ -338,6 +346,7 @@ final class McpSession implements AutoCloseable {
             Resolve paths relative to the request's parent. Print text or write CSV/TSV and Matplotlib PNG into output/.
             output/results.json v1 supports kind table, plot, image (PNG), and qupath_image (QuPath-rendered crop).
             Use source and object_id_column on table items to link rows to an object. QuPath image overlays use
-            source, object_id, mode (outline or fill), and color. See the CI Analysis contract for the full schema.
+            source, object_id, mode, color, and an optional label for the PNG legend.
+            Add scatter details to a plot for interactive linking from a points table. See the CI Analysis contract.
             """;
 }

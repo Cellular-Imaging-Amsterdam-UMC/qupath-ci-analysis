@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -18,7 +19,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, int exitCode) implements AutoCloseable {
+record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, int exitCode,
+                       Provenance provenance, List<AnalysisResults> children) implements AutoCloseable {
     private static final int MAX_ITEMS = 64;
     private static final int MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
     private static final int MAX_IMAGE_PIXELS = 24_000_000;
@@ -27,9 +29,22 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
         TABLE, PLOT, IMAGE
     }
 
-    record Item(Kind kind, String title, Path path, String source, String idColumn, ImageRegion region, String error) {}
+    record Provenance(String script, JsonObject request, Instant started, String pythonVersion) {}
 
-    static AnalysisResults load(RunFiles run, AnalysisInput input, int exit, PythonJob job)
+    record Scatter(Path path, String xColumn, String yColumn, String source, String idColumn) {}
+
+    record Item(Kind kind, String title, Path path, String source, String idColumn, ImageRegion region,
+                String error, Scatter scatter, AnalysisInput.ImageReference origin) {
+        Item(Kind kind, String title, Path path, String source, String idColumn, ImageRegion region, String error) {
+            this(kind, title, path, source, idColumn, region, error, null, null);
+        }
+
+        Item forImage(AnalysisInput.ImageReference origin, String prefix) {
+            return new Item(kind, prefix + title, path, source, idColumn, region, error, scatter, origin);
+        }
+    }
+
+    static AnalysisResults load(RunFiles run, AnalysisInput input, int exit, PythonJob job, Provenance provenance)
             throws IOException, InterruptedException {
         var items = new ArrayList<Item>();
         var declared = new HashSet<Path>();
@@ -67,7 +82,7 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
                     items.add(fileItem(kind, path.getFileName().toString(), path, null, null));
             }
         }
-        return new AnalysisResults(run, input, List.copyOf(items), exit);
+        return new AnalysisResults(run, input, List.copyOf(items), exit, provenance, List.of());
     }
 
     private static void loadDeclared(JsonArray definitions, List<Item> items, Set<Path> declared, Path output,
@@ -104,7 +119,23 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
                     throw new IOException("Tables must be CSV or TSV. Plots and images must be PNG.");
                 var source = string(json, "source", null);
                 var idColumn = string(json, "object_id_column", null);
-                items.add(fileItem(kind, title, path, source, idColumn));
+                var result = fileItem(kind, title, path, source, idColumn);
+                if (kind == Kind.PLOT && result.error() == null && json.has("scatter")) {
+                    try {
+                        var plotSpec = object(json, "scatter");
+                        var points = resultPath(output, string(plotSpec, "path", ""));
+                        var x = string(plotSpec, "x_column", "");
+                        var y = string(plotSpec, "y_column", "");
+                        if (infer(points) != Kind.TABLE || x.isBlank() || y.isBlank() || x.equals(y))
+                            throw new IOException("Scatter data needs a CSV or TSV file and two different columns.");
+                        var scatter = new Scatter(points, x, y, string(plotSpec, "source", null),
+                                string(plotSpec, "object_id_column", null));
+                        result = new Item(kind, title, path, source, idColumn, null, null, scatter, null);
+                    } catch (IOException | RuntimeException error) {
+                        job.append("Interactive scatter " + title + ": " + PythonJob.describe(error) + System.lineSeparator());
+                    }
+                }
+                items.add(result);
             } catch (IOException | RuntimeException error) {
                 var detail = PythonJob.describe(error);
                 items.add(new Item(kind == null ? Kind.IMAGE : kind, title, null, null, null, null, detail));
@@ -191,12 +222,22 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
         return object.has(key) ? object.getAsJsonArray(key) : new JsonArray();
     }
 
+    static boolean flag(JsonObject object, String key, boolean fallback) {
+        var value = object.get(key);
+        if (value == null)
+            return fallback;
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
+            throw new IllegalArgumentException(key + " must be true or false.");
+        return value.getAsBoolean();
+    }
+
     static JsonObject object(JsonObject object, String key) {
         return object.has(key) ? object.getAsJsonObject(key) : new JsonObject();
     }
 
     @Override
     public void close() {
+        children.forEach(AnalysisResults::close);
         files.close();
     }
 }

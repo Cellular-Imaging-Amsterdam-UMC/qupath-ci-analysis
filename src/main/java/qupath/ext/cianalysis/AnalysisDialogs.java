@@ -27,6 +27,94 @@ import java.util.function.Consumer;
 
 final class AnalysisDialogs {
     @FunctionalInterface
+    interface BatchSelection {
+        void run(java.util.List<qupath.lib.projects.ProjectImageEntry<java.awt.image.BufferedImage>> images,
+                 boolean annotations, boolean detections);
+    }
+
+    static void batch(Stage stage, java.util.List<qupath.lib.projects.ProjectImageEntry<java.awt.image.BufferedImage>> images,
+                      boolean annotations, boolean detections, BatchSelection action) {
+        var dialog = new Dialog<ButtonType>();
+        dialog.setTitle("Run on Selected Images");
+        dialog.initOwner(stage);
+        dialog.setResizable(true);
+        var entries = new javafx.scene.control.ListView<qupath.lib.projects.ProjectImageEntry<java.awt.image.BufferedImage>>(
+                javafx.collections.FXCollections.observableArrayList(images));
+        entries.setId("analysis-batch-images");
+        entries.getSelectionModel().setSelectionMode(javafx.scene.control.SelectionMode.MULTIPLE);
+        entries.setPrefSize(580, 280);
+        entries.setCellFactory(list -> new javafx.scene.control.ListCell<>() {
+            @Override
+            protected void updateItem(qupath.lib.projects.ProjectImageEntry<java.awt.image.BufferedImage> entry, boolean empty) {
+                super.updateItem(entry, empty);
+                setText(empty || entry == null ? null : entry.getImageName() + " [" + entry.getID() + "]");
+            }
+        });
+        var useAnnotations = new CheckBox("Annotations");
+        useAnnotations.setSelected(annotations);
+        var useDetections = new CheckBox("Detections");
+        useDetections.setSelected(detections);
+        var run = new ButtonType("Run Batch", ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(run, ButtonType.CANCEL);
+        var runControl = dialog.getDialogPane().lookupButton(run);
+        runControl.setId("analysis-batch-confirm");
+        runControl.disableProperty().bind(javafx.beans.binding.Bindings.isEmpty(entries.getSelectionModel().getSelectedItems())
+                .or(useAnnotations.selectedProperty().not().and(useDetections.selectedProperty().not())));
+        dialog.getDialogPane().setContent(new VBox(10,
+                new Label("Choose project images. The script runs once per image on its saved measurements."),
+                new HBox(10, useAnnotations, useDetections), entries));
+        dialog.setResultConverter(choice -> {
+            if (choice == run)
+                action.run(java.util.List.copyOf(entries.getSelectionModel().getSelectedItems()),
+                        useAnnotations.isSelected(), useDetections.isSelected());
+            return choice;
+        });
+        dialog.show();
+    }
+    static void preview(Stage stage, InputSource capture) {
+        var dialog = new Dialog<Void>();
+        dialog.setTitle("Input Preview");
+        dialog.initOwner(stage);
+        dialog.initModality(javafx.stage.Modality.NONE);
+        dialog.setResizable(true);
+        var text = new TextArea("Reading input…");
+        text.setId("analysis-input-preview-text");
+        text.setEditable(false);
+        text.setPrefSize(680, 390);
+        dialog.getDialogPane().setContent(text);
+        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+        try {
+            var input = capture.capture();
+            Thread.ofVirtual().name("ci-analysis-input-preview").start(() -> {
+                String description;
+                try (input) {
+                    var counts = input.objectCounts();
+                    var overview = new StringBuilder(input.label);
+                    for (var source : input.schema(false).entrySet()) {
+                        overview.append("\n\n").append(source.getKey());
+                        var count = counts.get(source.getKey());
+                        if (count != null)
+                            overview.append(" · ").append(count).append(count == 1 ? " object" : " objects");
+                        overview.append(" · ").append(source.getValue().size()).append(" columns\n\n");
+                        source.getValue().forEach(column -> overview.append(column).append('\n'));
+                    }
+                    description = overview.toString();
+                } catch (IOException | RuntimeException error) {
+                    description = PythonJob.describe(error);
+                }
+                String value = description;
+                Platform.runLater(() -> {
+                    if (dialog.isShowing())
+                        text.setText(value);
+                });
+            });
+        } catch (IOException | RuntimeException error) {
+            text.setText(PythonJob.describe(error));
+        }
+        dialog.show();
+    }
+
+    @FunctionalInterface
     interface InputSource {
         AnalysisInput capture() throws IOException;
     }
