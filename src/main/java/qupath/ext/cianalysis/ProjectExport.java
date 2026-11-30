@@ -194,6 +194,13 @@ public final class ProjectExport {
                                     PathIO.GeoJsonExportOptions.FEATURE_COLLECTION));
                             files.add(relative(folder, path));
                         }
+                        var calibration = server.getPixelCalibration();
+                        if (server.nTimepoints() > 1 && calibration.nTimepoints() == server.nTimepoints()) {
+                            var times = java.util.stream.IntStream.range(0, server.nTimepoints())
+                                    .mapToDouble(calibration::getTimepoint).toArray();
+                            if (Arrays.stream(times).allMatch(Double::isFinite))
+                                result.put("timeCalibration", Map.of("unit", calibration.getTimeUnit().name(), "timepoints", times));
+                        }
                         result.put("annotationCount", data.getHierarchy().getAnnotationObjects().size());
                         result.put("detectionCount", data.getHierarchy().getDetectionObjects().size());
                     }

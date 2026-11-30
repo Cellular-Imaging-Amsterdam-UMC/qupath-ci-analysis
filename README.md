@@ -25,7 +25,9 @@ file types and destination. CI Analysis creates a new export folder and
 writes a subfolder per image with lossless OME-TIFF, QuPath GeoJSON annotations,
 annotation measurements CSV and detection measurements CSV as selected. It
 also writes summary.json with the outcome, image IDs, object counts and
-generated files. Measurement tables with no matching objects are omitted.
+generated files. QuPath's OME-TIFF writer retains the image time points, and
+the summary records their calibrated times when available. Measurement tables
+with no matching objects are omitted.
 Save any edits to the active image before exporting.
 
 The workflow editor offers the same **Export** settings. Its export folder is
