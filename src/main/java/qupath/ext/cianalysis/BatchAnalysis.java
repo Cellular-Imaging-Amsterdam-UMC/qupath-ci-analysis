@@ -119,7 +119,7 @@ final class BatchAnalysis {
         }
     }
 
-    private static void combine(PythonJob job, List<TablePart> parts, Path destination) throws IOException, InterruptedException {
+    static void combine(PythonJob job, List<TablePart> parts, Path destination) throws IOException, InterruptedException {
         var union = new LinkedHashSet<String>();
         for (var part : parts) {
             try (var reader = new DelimitedText.Reader(part.path(), DelimitedText.outputSeparator(part.path()))) {
@@ -163,6 +163,6 @@ final class BatchAnalysis {
         return name;
     }
 
-    private record TablePart(String image, String id, Path path) {}
+    record TablePart(String image, String id, Path path) {}
     private record TableGroup(String title, int occurrence) {}
 }

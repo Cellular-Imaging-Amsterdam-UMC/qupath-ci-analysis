@@ -600,7 +600,7 @@ time.sleep(60)
     def readEndpoint = { new com.google.gson.Gson().fromJson(Files.readString(descriptor), Map) }
     def firstEndpoint = readEndpoint()
     onFx { control('analysis-mcp').fire() }
-    def mcpSettings = waitFor('Local MCP settings') { findStage('Local MCP') }
+    def mcpSettings = waitFor('Local MCP settings') { findStage('CI MCP Server') }
     onFx {
         assert mcpSettings.modality == javafx.stage.Modality.NONE
         assert mcpSettings.scene.lookup('#analysis-mcp-log').text.contains('Local MCP started')
@@ -616,7 +616,7 @@ time.sleep(60)
         assert pausedHelp.scene.lookup('#analysis-ai-command').text.empty
         assert pausedHelp.scene.lookup('#analysis-ai-setup').disabled
         pausedHelp.scene.lookup('#analysis-ai-open-mcp').fire()
-        assert findStage('Local MCP') == mcpSettings
+        assert findStage('CI MCP Server') == mcpSettings
         mcpSettings.scene.lookup('#analysis-mcp-toggle').fire()
         assert !pausedHelp.scene.lookup('#analysis-ai-open-mcp').visible
         assert !pausedHelp.scene.lookup('#analysis-ai-command').text.empty
@@ -680,8 +680,8 @@ time.sleep(60)
         def hello = rpc('initialize', [protocolVersion: '2025-06-18', capabilities: [:],
                 clientInfo: [name: 'standalone-smoke', version: '1']])
         assert hello.protocolVersion == '2025-06-18'
-        assert hello.serverInfo.name == 'qupath-ci-analysis'
-        assert hello.serverInfo.version == '0.5.0'
+        assert hello.serverInfo.name == 'qupath-ci'
+        assert hello.serverInfo.version == '0.1.0'
         send([method: 'notifications/initialized'])
         assert rpc('tools/list', [:]).tools*.name.containsAll(['get_context', 'list_scripts', 'read_script',
                 'write_script', 'request_run', 'get_status', 'get_results', 'read_result'])

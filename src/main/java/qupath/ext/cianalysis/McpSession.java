@@ -36,7 +36,7 @@ final class McpSession implements AutoCloseable {
     private final AnalysisWindow window;
     private final Path directory;
     private final Map<String, Status> history = new LinkedHashMap<>();
-    private final McpBridge bridge;
+    private final AnalysisMcp bridge;
     private Completed output;
     private boolean closed;
 
@@ -44,10 +44,10 @@ final class McpSession implements AutoCloseable {
         this.window = window;
         this.directory = directory;
         requireDirectory();
-        bridge = McpBridge.start(this::call);
+        bridge = AnalysisMcp.connect(window.qupath(), this::call);
     }
 
-    McpBridge bridge() {
+    AnalysisMcp bridge() {
         return bridge;
     }
 

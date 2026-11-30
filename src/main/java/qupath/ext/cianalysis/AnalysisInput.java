@@ -27,6 +27,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 final class AnalysisInput implements AutoCloseable {
+    private Snapshot snapshot;
     private final Path file;
     private final DelimitedText.Separator separator;
     private final List<ObjectTable> tables;
@@ -108,7 +109,19 @@ final class AnalysisInput implements AutoCloseable {
         return new ObjectTable(source, List.copyOf(objects), geometry);
     }
 
+    @FunctionalInterface
+    interface Snapshot {
+        JsonObject write(Path root, PythonJob job) throws IOException, InterruptedException;
+    }
+
+    static AnalysisInput snapshot(String label, Snapshot snapshot) {
+        var input = new AnalysisInput(label, null, null, null, List.of(), false, false);
+        input.snapshot = snapshot;
+        return input;
+    }
+
     JsonObject write(Path root, PythonJob job) throws IOException, InterruptedException {
+        if (snapshot != null) return snapshot.write(root, job);
         var input = Files.createDirectory(root.resolve("input"));
         var sources = new JsonObject();
         if (file != null) {
@@ -211,7 +224,7 @@ final class AnalysisInput implements AutoCloseable {
         return columns;
     }
 
-    private static JsonObject sourceReference(Path path, Path root, char delimiter, String encoding) {
+    static JsonObject sourceReference(Path path, Path root, char delimiter, String encoding) {
         var source = new JsonObject();
         source.addProperty("path", root.relativize(path).toString().replace('\\', '/'));
         source.addProperty("delimiter", String.valueOf(delimiter));

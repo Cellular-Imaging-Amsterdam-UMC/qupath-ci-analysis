@@ -36,6 +36,7 @@ import javafx.stage.Stage;
 import javafx.util.Duration;
 import org.fxmisc.flowless.VirtualizedScrollPane;
 import qupath.lib.gui.QuPathGUI;
+import qupath.lib.gui.dialogs.Dialogs;
 import qupath.lib.gui.prefs.PathPrefs;
 import qupath.lib.gui.prefs.QuPathStyleManager;
 import qupath.lib.images.ImageData;
@@ -79,7 +80,6 @@ final class AnalysisWindow {
     private final VBox inputs = new VBox(7);
     private final Button mcpButton = new Button("Local MCP…");
     private final ReadOnlyStringWrapper mcpStatus = new ReadOnlyStringWrapper();
-    private final ReadOnlyStringWrapper mcpActivity = new ReadOnlyStringWrapper("");
     private final OutputPane output;
     private final Timeline pollLog;
     private final javafx.animation.PauseTransition refreshCounts = new javafx.animation.PauseTransition(Duration.millis(150));
@@ -103,9 +103,7 @@ final class AnalysisWindow {
     private int sourceSequence;
     private PythonJob job;
     private McpSession mcp;
-    private McpDialogs mcpDialog;
     private AiHelpDialog aiHelp;
-    private boolean mcpPaused;
     private RunMode mode;
     private boolean closed;
 
@@ -630,7 +628,7 @@ final class AnalysisWindow {
     }
 
     McpSession currentMcp() {
-        return mcp;
+        return mcp != null && mcp.bridge().active() ? mcp : null;
     }
 
     private void showAiHelp() {
@@ -639,11 +637,16 @@ final class AnalysisWindow {
         aiHelp.show();
     }
 
+    QuPathGUI qupath() { return qupath; }
+
     void showMcpDialog() {
-        if (mcpDialog == null)
-            mcpDialog = new McpDialogs(stage, this);
-        mcpDialog.show();
+        try {
+            AnalysisMcp.show(qupath);
+        } catch (IOException e) {
+            Dialogs.showErrorMessage("Local MCP", e.getMessage());
+        }
     }
+
 
     Path pythonInterpreter() throws IOException {
         return PythonJob.interpreter(PYTHON.get());
@@ -653,19 +656,9 @@ final class AnalysisWindow {
         return mcpStatus.getReadOnlyProperty();
     }
 
-    ReadOnlyStringProperty mcpActivityProperty() {
-        return mcpActivity.getReadOnlyProperty();
-    }
-
-    void toggleMcp() {
-        mcpPaused = mcp != null;
-        if (mcpPaused)
-            closeMcp();
-        refreshMcp();
-    }
-
     private void closeMcp() {
         if (mcp != null) {
+            mcpStatus.unbind();
             mcp.close();
             mcp = null;
             if (mode == RunMode.MCP && job != null)
@@ -680,12 +673,10 @@ final class AnalysisWindow {
         var directory = scriptDirectory();
         if (directory == null) {
             mcpStatus.set("Open a local QuPath project to start Local MCP.");
-        } else if (mcpPaused) {
-            mcpStatus.set("Local MCP is paused.");
         } else if (mcp == null) {
             try {
                 mcp = new McpSession(this, directory);
-                mcpStatus.set("Running for " + mcp.projectName() + ".");
+                mcpStatus.bind(AnalysisMcp.statusProperty());
                 mcpEvent("Local MCP started for " + mcp.projectName());
             } catch (IOException | RuntimeException error) {
                 var detail = "Local MCP could not start. " + PythonJob.describe(error);
@@ -694,17 +685,10 @@ final class AnalysisWindow {
             }
         }
         mcpButton.setText(mcp == null ? "Local MCP…" : "Local MCP · On");
-        if (mcpDialog != null)
-            mcpDialog.refresh();
+
     }
 
-    void mcpEvent(String message) {
-        var log = mcpActivity.get() + LocalTime.now().format(TIME) + "  "
-                + message.replace('\r', ' ').replace('\n', ' ') + "\n";
-        if (log.length() > 32_768)
-            log = log.substring(log.indexOf('\n', log.length() - 30_000) + 1);
-        mcpActivity.set(log);
-    }
+    void mcpEvent(String message) { AnalysisMcp.log(message); }
 
     AnalysisInput captureMcpInput(McpSession.Inputs selection, boolean watch) throws IOException {
         var sources = selection.sources();
@@ -751,8 +735,7 @@ final class AnalysisWindow {
         if (aiHelp != null)
             aiHelp.close();
         closeMcp();
-        if (mcpDialog != null)
-            mcpDialog.close();
+
         pollLog.stop();
         refreshCounts.stop();
         editor.dispose();

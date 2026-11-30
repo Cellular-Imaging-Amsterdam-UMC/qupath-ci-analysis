@@ -89,6 +89,8 @@ Python scripts execute with the current user's permissions.
 
 ## Local MCP
 
+Install the separate [CI MCP Server](https://github.com/Cellular-Imaging-Amsterdam-UMC/qupath-ci-mcp-server) extension to use the local tools. CI Analysis opens the same server controls as CI Workflow.
+
 Local MCP starts when CI Analysis opens with a local project or when you open a
 local project with CI Analysis already visible. **Local MCP…** shows the
 connection status and activity log. You can keep this window open while
@@ -110,7 +112,7 @@ Replacing the current run replaces the results available via MCP. Save an output
 in QuPath to keep it.
 
 The adapter uses Python's standard library and a loopback connection to QuPath.
-Closing CI Analysis or pausing MCP ends the session. Switching projects also
+Closing CI Analysis unregisters its tools. Pausing the shared server ends the connection. Switching projects also
 stops an active MCP run and starts a new session for the new local project.
 The client calls `get_context` to reconnect and check the active project.
 After upgrading to 0.5.0, reopen CI Analysis and reconnect the MCP client to load

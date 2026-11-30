@@ -1,0 +1,218 @@
+[
+  {
+    "name": "get_context",
+    "description": "Read the QuPath CI Analysis script contract and exact columns for the requested measurement sources.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "annotations",
+              "detections",
+              "file"
+            ]
+          },
+          "description": "Omit to use the CI Analysis input settings. Use file by itself."
+        },
+        "selected_only": {
+          "type": "boolean",
+          "description": "For live measurements, true limits the run to selected objects."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_scripts",
+    "description": "List Python scripts in the active QuPath project's pythonscripts directory.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_script",
+    "description": "Read a project Python script and its revision.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "A .py filename from the active project's pythonscripts directory."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "write_script",
+    "description": "Save a new or edited Python script in the active QuPath project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "A .py filename from the active project's pythonscripts directory."
+        },
+        "source": {
+          "type": "string",
+          "description": "The full Python script."
+        },
+        "revision": {
+          "type": "string",
+          "description": "Revision from read_script or write_script."
+        }
+      },
+      "required": [
+        "name",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "request_run",
+    "description": "Start a saved Python script immediately in the QuPath project while Local MCP is enabled. Supply either a saved script name or the request_id from write_script.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "description": "A request ID returned by QuPath."
+        },
+        "name": {
+          "type": "string",
+          "description": "A .py filename from the active project's pythonscripts directory."
+        },
+        "revision": {
+          "type": "string",
+          "description": "Revision from read_script or write_script."
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "annotations",
+              "detections",
+              "file"
+            ]
+          },
+          "description": "Omit to use the CI Analysis input settings. Use file by itself."
+        },
+        "selected_only": {
+          "type": "boolean",
+          "description": "For live measurements, true limits the run to selected objects."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_status",
+    "description": "Check whether a script is saved or a run is running, finished, failed, or stopped.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "description": "A request ID returned by QuPath."
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_results",
+    "description": "Inspect text output and list the table, plot, and image results of the current MCP run.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "description": "A request ID returned by QuPath."
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_result",
+    "description": "Read a table page or view a PNG preview of a plot or image. Use the item number from get_results.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "description": "A request ID returned by QuPath."
+        },
+        "item": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Table row offset."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Number of table rows."
+        }
+      },
+      "required": [
+        "request_id",
+        "item"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  }
+]
