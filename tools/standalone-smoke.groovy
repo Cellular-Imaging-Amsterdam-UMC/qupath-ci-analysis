@@ -488,28 +488,57 @@ print("BOM measurement file passed")
         control('analysis-ai').fire()
     }
     def ai = waitFor('AI Help') { findStage('AI Help') }
+    def verifyHelpLabels = {
+        ai.scene.root.applyCss()
+        ai.scene.root.layout()
+        for (def id : ['analysis-ai-setup', 'analysis-ai-copy-prompt', 'analysis-ai-download', 'analysis-ai-close']) {
+            def button = ai.scene.lookup('#' + id)
+            assert button.lookup('.text').text == button.text : button.text
+        }
+    }
+    onFx {
+        def currentTheme = QuPathStyleManager.selectedStyleProperty().get()
+        for (def scheme : [ColorScheme.LIGHT, ColorScheme.DARK]) {
+            def style = QuPathStyleManager.availableStylesProperty().find { it.colorScheme == scheme }
+            assert style
+            QuPathStyleManager.selectedStyleProperty().set(style)
+            verifyHelpLabels()
+            assert ai.scene.root.pseudoClassStates*.pseudoClassName.contains('dark') == (scheme == ColorScheme.DARK)
+            ImageIO.write(SwingFXUtils.fromFXImage(ai.scene.root.snapshot(null, null), null),
+                    'PNG', work.resolve('ai-help-' + scheme.name().toLowerCase() + '.png').toFile())
+        }
+        QuPathStyleManager.selectedStyleProperty().set(currentTheme)
+        ai.width = ai.minWidth
+    }
+    onFx(verifyHelpLabels)
     onFx { ai.scene.lookup('#analysis-ai-schema').selected = true }
     waitFor('schema-only prompt') { ai.scene.lookup('#analysis-ai-prompt').text.contains('Marker µm') }
     onFx {
         def prompt = ai.scene.lookup('#analysis-ai-prompt').text
         assert !prompt.contains('Field 01')
         assert !prompt.contains(exported.toString())
-        def content = (DialogPane) ai.scene.root
+        assert prompt.stripTrailing().endsWith('My analysis request')
         assert ai.scene.lookup('#analysis-ai-codex').selected
         assert prompt.contains('Codex')
+        def command = ai.scene.lookup('#analysis-ai-command')
+        assert !command.editable
+        assert command.text.startsWith('codex mcp add qupath-ci-analysis -- ')
+        assert command.text.contains('ci-analysis-mcp.py') && command.text.contains('--session')
         ai.scene.lookup('#analysis-ai-setup').fire()
-        assert Clipboard.systemClipboard.string.startsWith('codex mcp add qupath-ci-analysis -- ')
-        assert Clipboard.systemClipboard.string.contains('ci-analysis-mcp.py')
-        content.lookupButton(content.buttonTypes.find { it.text == 'Copy Prompt' }).fire()
+        assert Clipboard.systemClipboard.string == command.text
+        ai.scene.lookup('#analysis-ai-copy-prompt').fire()
         assert Clipboard.systemClipboard.string == prompt
         ai.scene.lookup('#analysis-ai-claude').fire()
         assert ai.scene.lookup('#analysis-ai-prompt').text.contains('Claude Code')
         assert ai.scene.lookup('#analysis-ai-prompt').text.contains('Marker µm')
+        assert command.text.startsWith('claude mcp add --transport stdio --scope local qupath-ci-analysis -- ')
         ai.scene.lookup('#analysis-ai-setup').fire()
-        assert Clipboard.systemClipboard.string.startsWith('claude mcp add --transport stdio --scope local qupath-ci-analysis -- ')
-        assert ai.scene.root.lookupAll('.text-area').size() == 1
+        assert Clipboard.systemClipboard.string == command.text
+        assert ai.scene.root.lookupAll('.text-area').size() == 2
         assert ai.modality == javafx.stage.Modality.NONE
-        content.lookupButton(content.buttonTypes.find { it.text == 'Close' }).fire()
+        control('analysis-ai').fire()
+        assert findStage('AI Help') == ai
+        ai.scene.lookup('#analysis-ai-close').fire()
     }
     def assets = loader.loadClass('qupath.ext.cianalysis.AnalysisAssets')
     def skill = assets.getDeclaredMethod('saveSkill', Path.class)
@@ -521,7 +550,7 @@ print("BOM measurement file passed")
         assert zip.getEntry('qupath-ci-analysis/references/contract.md')
         assert zip.getEntry('qupath-ci-analysis/scripts/measurement-summary.py')
     }
-    println 'PASS: copied AI prompt and verified the skill bundle, with schema metadata only.'
+    println 'PASS: AI Help light and dark layouts, full button labels, visible MCP command and prompt for both clients, and skill bundle.'
 
     onFx { edit('raise RuntimeError("expected traceback")') }
     launch()
@@ -579,7 +608,21 @@ time.sleep(60)
         mcpSettings.scene.lookup('#analysis-mcp-toggle').fire()
     }
     assert !Files.exists(descriptor)
-    onFx { mcpSettings.scene.lookup('#analysis-mcp-toggle').fire() }
+    onFx {
+        control('analysis-ai').fire()
+        def pausedHelp = findStage('AI Help')
+        assert pausedHelp.scene.lookup('#analysis-ai-mcp-status').text.contains('paused')
+        assert pausedHelp.scene.lookup('#analysis-ai-open-mcp').visible
+        assert pausedHelp.scene.lookup('#analysis-ai-command').text.empty
+        assert pausedHelp.scene.lookup('#analysis-ai-setup').disabled
+        pausedHelp.scene.lookup('#analysis-ai-open-mcp').fire()
+        assert findStage('Local MCP') == mcpSettings
+        mcpSettings.scene.lookup('#analysis-mcp-toggle').fire()
+        assert !pausedHelp.scene.lookup('#analysis-ai-open-mcp').visible
+        assert !pausedHelp.scene.lookup('#analysis-ai-command').text.empty
+        assert !pausedHelp.scene.lookup('#analysis-ai-setup').disabled
+        pausedHelp.scene.lookup('#analysis-ai-close').fire()
+    }
     waitFor('MCP resume') { Files.isRegularFile(descriptor) }
     def mcpEndpoint = readEndpoint()
     assert mcpEndpoint.version == 2 && mcpEndpoint.token != firstEndpoint.token

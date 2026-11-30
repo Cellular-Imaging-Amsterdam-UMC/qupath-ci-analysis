@@ -8,7 +8,7 @@ annotation and detection overlays.
 ## Install
 
 Use QuPath 0.7.0 and enable the extension by copying
-`qupath-ci-analysis-0.5.0.jar` into your QuPath extensions directory. Keep one
+`qupath-ci-analysis-0.5.1.jar` into your QuPath extensions directory. Keep one
 CI Analysis JAR in that directory.
 Restart QuPath and choose **Extensions → CI Analysis → Open Analysis…**.
 
@@ -72,16 +72,18 @@ available in the result menu, and linked results can open their source image.
 
 ## AI Help
 
-1. With a local project open, open **AI Help** and select **Claude Code** or
-   **Codex**. Use **Copy Setup Command** once to register the local MCP server
-   in that client. Paste it into PowerShell on Windows or a terminal on
-   macOS/Linux. Run the Claude Code command from the directory where you want its
-   local client configuration. [Codex MCP](https://developers.openai.com/codex/mcp) · [Claude Code MCP](https://code.claude.com/docs/en/mcp)
-2. Choose **Copy Prompt** and add your analysis task in the selected client.
-   It can save, run, and inspect Python scripts for the active project.
-   **Include Column Schema** optionally adds source types and column names.
-3. For manual import, use **Download Skill…** with the same prompt. Import the
-   returned script, review it, and click **Run**.
+1. Open a local project, open **AI Help**, and select **Claude Code** or **Codex**.
+   The top of the window shows the Local MCP status.
+2. Review the visible setup command. Use **Copy MCP Command** to paste it into
+   PowerShell on Windows or a terminal on macOS/Linux. Run the Claude Code
+   command from the directory you use with Claude Code. Setup is only needed
+   once per client configuration. [Codex MCP](https://developers.openai.com/codex/mcp) · [Claude Code MCP](https://code.claude.com/docs/en/mcp)
+3. Use **Copy Prompt**, paste it into a chat in the selected client, and add
+   your analysis request. **Include measurement column names** optionally adds
+   source types and column names from the selected QuPath input.
+
+For manual import, use **Download Skill** with the same prompt. Import the
+returned script, review it, and click **Run**.
 
 Python scripts execute with the current user's permissions.
 

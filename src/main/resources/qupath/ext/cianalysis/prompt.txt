@@ -1,7 +1,5 @@
-Use the qupath-ci-analysis MCP tools in {client} for my active QuPath project. Start with get_context to check the project, input source, and exact measurement columns.
+Use qupath-ci-analysis in {client}. Call get_context for my project and its columns.
 
-Put editable parameters at the top. Use the QuPath CI Analysis script contract and preserve Object ID for linked results and overlays. Export plots in PNG and SVG when appropriate. Read the current revision before editing an existing script.
+Put editable parameters at the top and keep Object ID for links and overlays. Read the current revision before editing. Save the script, run it if requested, and inspect the results. Export plots as PNG and SVG.
 
-Use write_script to save the script and request_run for a requested analysis. Use get_results and read_result to check the outputs. For manual import, use the CI Analysis skill and return the complete .py file.
-
-My analysis task:
+For manual import, use the CI Analysis skill and return the complete Python script.

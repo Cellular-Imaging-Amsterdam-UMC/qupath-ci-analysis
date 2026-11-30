@@ -88,3 +88,88 @@
 .ci-analysis .analysis-editor .number {
     -fx-fill: -analysis-number;
 }
+
+.analysis-ai-help {
+    -ai-tint: #e0f1eb;
+    -ai-ink: #195e4e;
+    -ai-dot: #268366;
+    -ai-waiting: #987020;
+}
+.analysis-ai-help:dark {
+    -ai-tint: #273e38;
+    -ai-ink: #a3e2ce;
+    -ai-dot: #6cd4b0;
+    -ai-waiting: #edbf6f;
+}
+.analysis-ai-help .analysis-ai-header {
+    -fx-padding: 15 19 12 19;
+}
+.analysis-ai-help .analysis-ai-connection {
+    -fx-background-color: -ai-tint;
+    -fx-background-radius: 7px;
+    -fx-padding: 7 10;
+}
+.analysis-ai-help .analysis-ai-status-title {
+    -fx-text-fill: -ai-ink;
+    -fx-font-weight: bold;
+}
+.analysis-ai-help .analysis-ai-status-text {
+    -fx-text-fill: -ai-ink;
+}
+.analysis-ai-help .analysis-ai-status-dot {
+    -fx-background-color: -ai-waiting;
+    -fx-background-radius: 5px;
+    -fx-min-width: 8px;
+    -fx-min-height: 8px;
+    -fx-max-width: 8px;
+    -fx-max-height: 8px;
+}
+.analysis-ai-help .analysis-ai-status-dot:running {
+    -fx-background-color: -ai-dot;
+}
+.analysis-ai-help .analysis-ai-scroll,
+.analysis-ai-help .analysis-ai-scroll > .viewport {
+    -fx-background-color: -fx-background;
+    -fx-background-insets: 0;
+    -fx-padding: 0;
+}
+.analysis-ai-help .analysis-ai-steps {
+    -fx-padding: 0 19 9 19;
+}
+.analysis-ai-help .analysis-ai-step {
+    -fx-background-color: -analysis-surface;
+    -fx-background-radius: 9px;
+    -fx-border-color: -analysis-edge;
+    -fx-border-radius: 9px;
+    -fx-padding: 9 11;
+}
+.analysis-ai-help .analysis-ai-step-number {
+    -fx-alignment: center;
+    -fx-background-color: -ai-tint;
+    -fx-background-radius: 13px;
+    -fx-text-fill: -ai-ink;
+    -fx-font-weight: bold;
+    -fx-min-width: 25px;
+    -fx-min-height: 25px;
+}
+.analysis-ai-help .analysis-ai-preview {
+    -fx-background-radius: 6px;
+}
+.analysis-ai-help #analysis-ai-command {
+    -fx-font-family: "Monospaced";
+    -fx-font-size: 12px;
+}
+.analysis-ai-help .analysis-ai-button {
+    -fx-min-height: 33px;
+    -fx-padding: 6 13;
+}
+.analysis-ai-help .analysis-primary:hover {
+    -fx-background-color: derive(-analysis-accent, 10%);
+}
+.analysis-ai-help .analysis-ai-footer {
+    -fx-padding: 9 19 11 19;
+    -fx-border-color: -analysis-edge transparent transparent transparent;
+}
+.analysis-ai-help .analysis-ai-feedback {
+    -fx-text-fill: -ai-ink;
+}

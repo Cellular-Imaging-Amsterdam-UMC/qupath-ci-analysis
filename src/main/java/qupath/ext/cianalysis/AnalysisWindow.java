@@ -104,6 +104,7 @@ final class AnalysisWindow {
     private PythonJob job;
     private McpSession mcp;
     private McpDialogs mcpDialog;
+    private AiHelpDialog aiHelp;
     private boolean mcpPaused;
     private RunMode mode;
     private boolean closed;
@@ -122,14 +123,10 @@ final class AnalysisWindow {
         var spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         mcpButton.setId("analysis-mcp");
-        mcpButton.setOnAction(event -> {
-            if (mcpDialog == null)
-                mcpDialog = new McpDialogs(stage, this);
-            mcpDialog.show();
-        });
+        mcpButton.setOnAction(event -> showMcpDialog());
         var header = new HBox(9, CIAnalysisExtension.Icon.view(30), title, spacer,
                 mcpButton,
-                button("AI Help", "analysis-ai", () -> AnalysisDialogs.aiHelp(stage, files, () -> capture(false), this)),
+                button("AI Help", "analysis-ai", this::showAiHelp),
                 button("Settings", "analysis-settings", () -> AnalysisDialogs.settings(stage, PYTHON)));
         header.getStyleClass().add("analysis-header");
         header.setAlignment(Pos.CENTER_LEFT);
@@ -636,6 +633,18 @@ final class AnalysisWindow {
         return mcp;
     }
 
+    private void showAiHelp() {
+        if (aiHelp == null)
+            aiHelp = new AiHelpDialog(stage, this, files, () -> capture(false), () -> aiHelp = null);
+        aiHelp.show();
+    }
+
+    void showMcpDialog() {
+        if (mcpDialog == null)
+            mcpDialog = new McpDialogs(stage, this);
+        mcpDialog.show();
+    }
+
     Path pythonInterpreter() throws IOException {
         return PythonJob.interpreter(PYTHON.get());
     }
@@ -739,6 +748,8 @@ final class AnalysisWindow {
 
     private void dispose() {
         closed = true;
+        if (aiHelp != null)
+            aiHelp.close();
         closeMcp();
         if (mcpDialog != null)
             mcpDialog.close();
