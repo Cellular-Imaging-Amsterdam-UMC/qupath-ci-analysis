@@ -50,9 +50,12 @@ import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 final class AnalysisWindow {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT);
@@ -74,13 +77,19 @@ final class AnalysisWindow {
     private final Button run = new Button("Run");
     private final Button stop = new Button("Stop");
     private final VBox inputs = new VBox(7);
+    private final Label mcpNotice = new Label();
+    private final HBox mcpBanner = new HBox(9);
+    private final Button mcpButton = new Button("Local MCP…");
     private final OutputPane output;
     private final Timeline pollLog;
     private final javafx.animation.PauseTransition refreshCounts = new javafx.animation.PauseTransition(Duration.millis(150));
     private final java.util.concurrent.ExecutorService files = Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon(true).name("ci-analysis-files").factory());
     private final ChangeListener<ImageData<BufferedImage>> imageListener = (value, previous, current) -> observeImage(current);
-    private final ChangeListener<Project<BufferedImage>> projectListener = (value, before, after) -> updateScriptName();
+    private final ChangeListener<Project<BufferedImage>> projectListener = (value, before, after) -> {
+        disableMcp();
+        updateScriptName();
+    };
     private final PathObjectHierarchyListener hierarchyListener = event -> scheduleCounts();
     private final PathObjectSelectionListener selectionListener = (object, previous, all) -> scheduleCounts();
     private final ChangeListener<QuPathStyleManager.StyleOption> styleListener;
@@ -90,6 +99,7 @@ final class AnalysisWindow {
     private Path measurementFile;
     private int sourceSequence;
     private PythonJob job;
+    private McpSession mcp;
     private boolean closed;
 
     AnalysisWindow(QuPathGUI qupath, Runnable onClosed) {
@@ -105,7 +115,10 @@ final class AnalysisWindow {
         title.getStyleClass().add("analysis-title");
         var spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
+        mcpButton.setId("analysis-mcp");
+        mcpButton.setOnAction(event -> McpDialogs.setup(stage, this));
         var header = new HBox(9, CIAnalysisExtension.Icon.view(30), title, spacer,
+                mcpButton,
                 button("AI Help", "analysis-ai", () -> AnalysisDialogs.aiHelp(stage, files, () -> capture(false), this::message)),
                 button("Settings", "analysis-settings", () -> AnalysisDialogs.settings(stage, PYTHON)));
         header.getStyleClass().add("analysis-header");
@@ -113,7 +126,16 @@ final class AnalysisWindow {
 
         var body = new SplitPane(scriptPane(), output);
         body.setDividerPositions(0.48);
-        var root = new BorderPane(body, new VBox(header, inputPane(), new Separator()), null, status, null);
+        mcpNotice.setWrapText(true);
+        HBox.setHgrow(mcpNotice, Priority.ALWAYS);
+        var review = button("Review MCP Request…", "analysis-mcp-review", () -> McpDialogs.review(stage, this, mcp));
+        review.setMinWidth(Region.USE_PREF_SIZE);
+        mcpBanner.getChildren().setAll(mcpNotice, review);
+        mcpBanner.setAlignment(Pos.CENTER_LEFT);
+        mcpBanner.getStyleClass().add("analysis-mcp-banner");
+        mcpBanner.managedProperty().bind(mcpBanner.visibleProperty());
+        updateMcpControls();
+        var root = new BorderPane(body, new VBox(header, mcpBanner, inputPane(), new Separator()), null, status, null);
         root.getStyleClass().add("ci-analysis");
         status.setId("analysis-status");
         status.setMaxWidth(Double.MAX_VALUE);
@@ -316,27 +338,25 @@ final class AnalysisWindow {
     }
 
     private void start() {
-        if (job != null)
-            return;
-        String code = editor.getText();
-        if (code.isBlank()) {
-            message("The script is empty.");
-            return;
-        }
-        Path python;
-        AnalysisInput input;
         try {
-            python = PythonJob.interpreter(PYTHON.get());
-            input = capture(true);
+            startScript(editor.getText(), scriptLabel(), state -> {});
         } catch (IOException | RuntimeException error) {
             message(PythonJob.describe(error));
-            return;
         }
+    }
+
+    private void startScript(String code, String name, Consumer<String> completion) throws IOException {
+        if (job != null)
+            throw new IOException("A Python script is already running.");
+        if (code.isBlank())
+            throw new IOException("The script is empty.");
+        var python = pythonInterpreter();
+        var input = capture(true);
         var current = new PythonJob();
         job = current;
         run.setDisable(true);
         stop.setDisable(false);
-        var label = scriptLabel() + " · " + input.label + " · " + LocalTime.now().format(TIME);
+        var label = name + " · " + input.label + " · " + LocalTime.now().format(TIME);
         output.begin(label);
         message("Running…");
         pollLog.playFromStart();
@@ -350,7 +370,7 @@ final class AnalysisWindow {
             }
             var latest = result;
             var error = failure;
-            Platform.runLater(() -> finish(current, latest, error, label));
+            Platform.runLater(() -> finish(current, latest, error, label, completion));
         });
     }
 
@@ -359,7 +379,7 @@ final class AnalysisWindow {
             output.log(job.updatedLog());
     }
 
-    private void finish(PythonJob current, AnalysisResults result, Throwable error, String label) {
+    private void finish(PythonJob current, AnalysisResults result, Throwable error, String label, Consumer<String> completion) {
         if (closed) {
             if (result != null)
                 Thread.ofVirtual().start(result::close);
@@ -370,12 +390,15 @@ final class AnalysisWindow {
             message("Run stopped.");
             if (result != null)
                 files.execute(result::close);
+            completion.accept("stopped");
         } else if (error != null) {
             current.append("\n" + PythonJob.describe(error) + "\n");
             message("Run failed. See Text for details.");
+            completion.accept("failed");
         } else {
             output.complete(result, label);
             message(result.exitCode() == 0 ? "Finished." : "Python exited with an error. See Text for details.");
+            completion.accept(result.exitCode() == 0 ? "finished" : "failed");
         }
         flushLog();
         pollLog.stop();
@@ -485,7 +508,7 @@ final class AnalysisWindow {
         }
     }
 
-    private Path scriptDirectory() {
+    Path scriptDirectory() {
         var project = qupath.getProject();
         var path = project == null ? null : project.getPath();
         if (path == null)
@@ -509,7 +532,7 @@ final class AnalysisWindow {
         updateScriptName();
     }
 
-    private static String readUtf8Script(Path path) throws IOException {
+    static String readUtf8Script(Path path) throws IOException {
         var content = Files.readString(path, StandardCharsets.UTF_8);
         return content.startsWith("\ufeff") ? content.substring(1) : content;
     }
@@ -538,8 +561,99 @@ final class AnalysisWindow {
         status.setText(text);
     }
 
+    McpSession currentMcp() {
+        return mcp;
+    }
+
+    javafx.beans.property.ReadOnlyObjectProperty<Project<BufferedImage>> projectProperty() {
+        return qupath.projectProperty();
+    }
+
+    Path pythonInterpreter() throws IOException {
+        return PythonJob.interpreter(PYTHON.get());
+    }
+
+    void enableMcp() throws IOException {
+        var directory = scriptDirectory();
+        if (directory == null)
+            throw new IOException("Open a local QuPath project first.");
+        if (mcp == null) {
+            mcp = new McpSession(directory, () -> capture(false), this::updateMcpControls);
+            updateMcpControls();
+            message("Local MCP enabled for this project.");
+        }
+    }
+
+    void disableMcp() {
+        if (mcp != null) {
+            mcp.close();
+            mcp = null;
+            updateMcpControls();
+            message("Local MCP disabled.");
+        }
+    }
+
+    private void updateMcpControls() {
+        mcpButton.setText(mcp == null ? "Local MCP…" : "Local MCP · On");
+        var request = mcp == null ? null : mcp.pending();
+        mcpBanner.setVisible(request != null);
+        if (request != null)
+            mcpNotice.setText((request.runRequested() ? "Run requested for " : "Script proposal for ") + request.name());
+    }
+
+    RunScope runScope() {
+        if (source.getValue() == InputMode.FILE) {
+            return new RunScope(InputMode.FILE, measurementFile, separator.getValue(), false, false, false, List.of(),
+                    0, 0, measurementFile == null ? "Choose a measurement file" : measurementFile.getFileName().toString());
+        }
+        var viewer = qupath.getViewer();
+        var image = viewer == null ? null : viewer.getImageData();
+        int z = viewer == null ? 0 : viewer.getZPosition();
+        int t = viewer == null ? 0 : viewer.getTPosition();
+        var selection = image == null || !selected.isSelected() ? List.<UUID>of()
+                : image.getHierarchy().getSelectionModel().getSelectedObjects().stream()
+                        .map(object -> object.getID()).sorted().toList();
+        String description = image == null ? "Open a QuPath image" : qupath.getDisplayedImageName(image)
+                + (annotations.isSelected() ? " · Annotations" : "") + (detections.isSelected() ? " · Detections" : "")
+                + (selected.isSelected() ? " · Selected objects only (" + selection.size() + ")" : " · All objects")
+                + " · Z " + (z + 1) + ", T " + (t + 1);
+        return new RunScope(InputMode.CURRENT, image, null, annotations.isSelected(), detections.isSelected(),
+                selected.isSelected(), selection, z, t, description);
+    }
+
+    void saveMcpProposal(McpSession session, McpSession.Request request) throws IOException {
+        requireMcp(session);
+        var target = scriptDirectory().resolve(request.name());
+        if (target.equals(script) && !Objects.equals(savedText, editor.getText()))
+            throw new IOException("Save or discard the current draft before applying changes to this script.");
+        var destination = session.save(request);
+        if (target.equals(script))
+            loadScript(destination, request.source());
+        message("Saved " + request.name() + ".");
+    }
+
+    void confirmMcpRun(McpSession session, McpSession.Request request, RunScope reviewed) throws IOException {
+        requireMcp(session);
+        if (!reviewed.equals(runScope()))
+            throw new IOException("The run input changed. Close the review and reopen it to confirm the new input.");
+        if (!request.runRequested())
+            throw new IOException("There is no run request for this script.");
+        session.verify(request);
+        startScript(request.source(), request.name() + " (MCP)", state -> session.finished(request, state));
+        session.started(request);
+    }
+
+    private void requireMcp(McpSession session) throws IOException {
+        if (mcp != session || closed)
+            throw new IOException("This Local MCP session ended. Enable it for the current project to continue.");
+    }
+
+    record RunScope(InputMode mode, Object input, DelimitedText.Separator delimiter, boolean annotations,
+                    boolean detections, boolean selected, List<UUID> selection, int z, int t, String description) {}
+
     private void dispose() {
         closed = true;
+        disableMcp();
         pollLog.stop();
         refreshCounts.stop();
         editor.dispose();

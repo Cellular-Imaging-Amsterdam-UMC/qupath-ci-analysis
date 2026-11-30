@@ -6,13 +6,19 @@ param(
     [Parameter(Mandatory)]
     [string]$Image,
 
-    [string]$Jar = (Join-Path $PSScriptRoot '..\build\libs\qupath-ci-analysis-0.1.0.jar'),
+    [string]$Jar,
 
-    [switch]$Install
+    [switch]$Install,
+
+    [switch]$Isolated
 )
 
 $ErrorActionPreference = 'Stop'
 $standalone = (Resolve-Path -LiteralPath $StandaloneFull).Path
+if (-not $Jar) {
+    $version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\version.txt') -Raw).Trim()
+    $Jar = Join-Path $PSScriptRoot "..\build\libs\qupath-ci-analysis-$version.jar"
+}
 $jarPath = (Resolve-Path -LiteralPath $Jar).Path
 $env:CI_ANALYSIS_TEST_IMAGE = (Resolve-Path -LiteralPath $Image).Path
 $runRoot = Join-Path (Split-Path -Parent $PSScriptRoot) '.work'
@@ -23,10 +29,20 @@ $env:QUPATH_BASE = $standalone
 $python = Join-Path $standalone 'PythonEnvs\qupathenv'
 $env:QUPATH_FULL_PYTHON = Join-Path $python 'python.exe'
 $env:PATH = "$python;$python\Library\bin;$python\Scripts;$env:PATH"
-$extensions = Join-Path $standalone 'QuPathExtensions\extensions'
+$userPath = Join-Path $standalone 'QuPathExtensions'
+$extensions = Join-Path $userPath 'extensions'
 if (-not (Test-Path -LiteralPath $env:QUPATH_FULL_PYTHON -PathType Leaf)) { throw 'Standalone Full Python was not found.' }
+if ($Isolated) {
+    $userPath = Join-Path $work.FullName 'QuPathExtensions'
+    $testExtensions = New-Item -ItemType Directory -Force -Path (Join-Path $userPath 'extensions')
+    Get-ChildItem -LiteralPath $extensions -File -Filter 'qupath-ci-*.jar' |
+        Where-Object { $_.Name -notlike 'qupath-ci-analysis-*.jar' } |
+        Copy-Item -Destination $testExtensions.FullName
+    $extensions = $testExtensions.FullName
+}
+$env:CI_ANALYSIS_TEST_USER_PATH = $userPath
 $installed = Join-Path $extensions $env:CI_ANALYSIS_TEST_JAR
-if ($Install) {
+if ($Isolated -or $Install) {
     $other = Get-ChildItem -LiteralPath $extensions -File -Filter 'qupath-ci-analysis-*.jar' |
         Where-Object { $_.Name -ne $env:CI_ANALYSIS_TEST_JAR }
     if ($other) { throw 'The extension folder contains another CI Analysis version. Keep one version before testing.' }
@@ -37,8 +53,10 @@ if (-not (Test-Path -LiteralPath $installed -PathType Leaf) -or
     throw 'Install the exact test JAR in the Standalone Full extension folder or pass -Install.'
 }
 $console = Join-Path $standalone 'QuPath-v0.7.0-Windows\QuPath-0.7.0 (console).exe'
-$profile = '-Dqupath.prefs.name=io.github.qupath/ci-analysis-standalone-smoke'
+$profile = "-Dqupath.prefs.name=io.github.qupath/ci-analysis-$($work.Name)"
 $javaTmp = "-Djava.io.tmpdir=$($work.FullName)"
+$env:CI_ANALYSIS_TEST_MCP = Join-Path $work.FullName 'MCP Session'
+$mcpFolder = "-Dqupath.cianalysis.mcpDirectory=$($env:CI_ANALYSIS_TEST_MCP)"
 $env:TEMP = $work.FullName
 $env:TMP = $work.FullName
 $env:CI_ANALYSIS_TEST_STACK = Join-Path $work.FullName 'Test Z and T.ome.tif'
@@ -55,7 +73,7 @@ tifffile.imwrite(sys.argv[1], stack, ome=True, metadata={"axes": "TZYX"}, photom
 '@ | & $env:QUPATH_FULL_PYTHON - $env:CI_ANALYSIS_TEST_STACK
 if ($LASTEXITCODE -ne 0) { throw 'Could not generate the synthetic Z/T fixture.' }
 $log = Join-Path $work.FullName 'standalone.log'
-& $console -q $profile $javaTmp script (Join-Path $PSScriptRoot 'standalone-smoke.groovy') 2>&1 |
+& $console -q $profile $javaTmp $mcpFolder script (Join-Path $PSScriptRoot 'standalone-smoke.groovy') 2>&1 |
     Tee-Object -FilePath $log
 if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath $log -SimpleMatch 'CI_ANALYSIS_STANDALONE_SMOKE_OK' -Quiet)) {
     throw "Standalone Full smoke test failed. Log: $log"

@@ -25,7 +25,7 @@ import qupath.lib.roi.ROIs
 
 def work = Path.of(System.getenv('CI_ANALYSIS_TEST_WORK'))
 def imagePath = Path.of(System.getenv('CI_ANALYSIS_TEST_IMAGE'))
-def userPath = Path.of(System.getenv('QUPATH_BASE'), 'QuPathExtensions')
+def userPath = Path.of(System.getenv('CI_ANALYSIS_TEST_USER_PATH'))
 PathPrefs.userPathProperty().set(userPath.toString())
 
 def onFx = { Closure action ->
@@ -452,6 +452,156 @@ time.sleep(60)
         assert !Files.exists(projectFolder.resolve('output'))
     }
     println 'PASS: traceback, process-tree cancellation, and project-script persistence.'
+
+    def mcpRoot = Path.of(System.getenv('CI_ANALYSIS_TEST_MCP'))
+    def descriptor = mcpRoot.resolve('session.json')
+    assert !Files.exists(descriptor)
+    onFx { control('analysis-mcp').fire() }
+    def mcpSettings = waitFor('Local MCP settings') { findStage('Local MCP') }
+    onFx { mcpSettings.scene.lookup('#analysis-mcp-toggle').fire() }
+    waitFor('per-project MCP enablement') { Files.isRegularFile(descriptor) }
+    def mcpEndpoint = new com.google.gson.Gson().fromJson(Files.readString(descriptor), Map)
+    new Socket('127.0.0.1', mcpEndpoint.port.intValue()).withCloseable { socket ->
+        socket.soTimeout = 5_000
+        byte[] unauthenticated = '{"token":"incorrect","tool":"list_scripts"}'.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        def wire = new DataOutputStream(socket.outputStream)
+        wire.writeInt(unauthenticated.length)
+        wire.write(unauthenticated)
+        wire.flush()
+        def reply = new DataInputStream(socket.inputStream)
+        assert new String(reply.readNBytes(reply.readInt()), java.nio.charset.StandardCharsets.UTF_8).contains('session has expired')
+    }
+    onFx {
+        def buttons = mcpSettings.scene.root.lookupAll('.button')
+        buttons.find { it.text == 'Copy Codex Setup' }.fire()
+        assert Clipboard.systemClipboard.string.startsWith('codex mcp add qupath-ci-analysis -- ')
+        assert Clipboard.systemClipboard.string.contains('ci-analysis-mcp.py')
+        buttons.find { it.text == 'Copy Claude Code Setup' }.fire()
+        assert Clipboard.systemClipboard.string.startsWith('claude mcp add --transport stdio --scope local qupath-ci-analysis -- ')
+        buttons.find { it.text == 'Close' }.fire()
+    }
+
+    def client = new ProcessBuilder(System.getenv('QUPATH_FULL_PYTHON'), '-u',
+            mcpRoot.resolve('ci-analysis-mcp.py').toString(), '--session', descriptor.toString())
+            .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+    try {
+        def gson = new com.google.gson.Gson()
+        def output = new BufferedWriter(new OutputStreamWriter(client.outputStream, java.nio.charset.StandardCharsets.UTF_8))
+        def input = new BufferedReader(new InputStreamReader(client.inputStream, java.nio.charset.StandardCharsets.UTF_8))
+        long sequence = 0
+        def send = { Map request ->
+            output.write(gson.toJson([jsonrpc: '2.0'] + request))
+            output.newLine()
+            output.flush()
+        }
+        def rpc = { String method, Map params ->
+            long id = ++sequence
+            send([id: id, method: method, params: params])
+            def reading = new FutureTask({ input.readLine() } as Callable)
+            Thread.ofVirtual().start(reading)
+            def line = reading.get(30, TimeUnit.SECONDS)
+            assert line != null : 'The MCP adapter ended unexpectedly.'
+            def result = gson.fromJson(line, Map)
+            assert result.id == id && result.error == null : result
+            result.result
+        }
+        def tool = { String toolName, Map arguments, boolean expectError = false ->
+            def result = rpc('tools/call', [name: toolName, arguments: arguments])
+            assert (result.isError ?: false) == expectError : result
+            expectError ? result.content[0].text : gson.fromJson(result.content[0].text, Map)
+        }
+        def review = {
+            onFx { control('analysis-mcp-review').fire() }
+            waitFor('MCP request review dialog') { findStage('Review MCP Request') }
+        }
+        def click = { Stage dialog, String id -> onFx { dialog.scene.lookup('#' + id).fire() } }
+
+        def hello = rpc('initialize', [protocolVersion: '2025-06-18', capabilities: [:],
+                clientInfo: [name: 'standalone-smoke', version: '1']])
+        assert hello.protocolVersion == '2025-06-18'
+        assert hello.serverInfo.name == 'qupath-ci-analysis'
+        send([method: 'notifications/initialized'])
+        assert rpc('tools/list', [:]).tools*.name.containsAll(['get_context', 'list_scripts', 'read_script',
+                'propose_script', 'request_run', 'get_status'])
+        def context = tool('get_context', [:])
+        assert context.sources.file.columns.contains('Marker µm')
+        assert !context.toString().contains('Field 01')
+        assert tool('list_scripts', [:]).scripts.contains('example.py')
+        assert tool('read_script', [name: '../example.py'], true).contains('simple .py filename')
+
+        def draft = scripts.resolve('mcp-example.py')
+        def proposed = "print('MCP confirmed without running the editor')\n"
+        def create = tool('propose_script', [name: draft.fileName.toString(), source: proposed])
+        assert create.status == 'awaiting_review'
+        assert !Files.exists(draft)
+        assert tool('request_run', [request_id: create.request_id]).status == 'awaiting_confirmation'
+        onFx { assert !control('analysis-run').disabled && !log().contains('MCP confirmed') }
+        def firstReview = review()
+        onFx {
+            assert firstReview.scene.lookup('#analysis-mcp-review-source').text == proposed
+            assert !firstReview.scene.lookup('#analysis-mcp-review-source').editable
+            assert !firstReview.scene.lookup('#analysis-mcp-confirm').defaultButton
+            ImageIO.write(SwingFXUtils.fromFXImage(firstReview.scene.root.snapshot(null, null), null),
+                    'PNG', work.resolve('mcp-review.png').toFile())
+        }
+        click(firstReview, 'analysis-mcp-save')
+        assert Files.readString(draft) == proposed
+        assert tool('get_status', [request_id: create.request_id]).status == 'awaiting_confirmation'
+        onFx { assert !control('analysis-run').disabled && !log().contains('MCP confirmed') }
+        click(firstReview, 'analysis-mcp-confirm')
+        finished()
+        onFx { assert log().contains('MCP confirmed without running the editor') : log() }
+        assert tool('get_status', [request_id: create.request_id]).status == 'finished'
+
+        def current = tool('read_script', [name: draft.fileName.toString()])
+        def stale = tool('propose_script', [name: current.name, revision: current.revision,
+                source: "print('stale edit')"])
+        def editReview = review()
+        Files.writeString(draft, "print('external edit')")
+        click(editReview, 'analysis-mcp-save')
+        onFx { assert editReview.scene.lookup('#analysis-mcp-review-status').text.contains('changed on disk') }
+        assert Files.readString(draft) == "print('external edit')"
+        click(editReview, 'analysis-mcp-decline')
+        assert tool('get_status', [request_id: stale.request_id]).status == 'declined'
+
+        current = tool('read_script', [name: draft.fileName.toString()])
+        def update = tool('propose_script', [name: current.name, revision: current.revision,
+                source: "print('accepted edit')"])
+        def updateReview = review()
+        click(updateReview, 'analysis-mcp-save')
+        assert tool('get_status', [request_id: update.request_id]).status == 'saved'
+        assert Files.readString(draft) == "print('accepted edit')"
+        onFx { assert !log().contains('accepted edit') }
+
+        def run = tool('request_run', [name: current.name])
+        def runReview = review()
+        onFx {
+            def source = control('analysis-input-mode')
+            source.value = source.items.find { it.toString() == 'Current Image' }
+        }
+        click(runReview, 'analysis-mcp-confirm')
+        onFx {
+            assert runReview.scene.lookup('#analysis-mcp-review-status').text.contains('run input changed')
+            assert !control('analysis-run').disabled && !log().contains('accepted edit')
+        }
+        click(runReview, 'analysis-mcp-decline')
+        assert tool('get_status', [request_id: run.request_id]).status == 'declined'
+
+        def secondFolder = Files.createDirectory(work.resolve('Other MCP Project'))
+        def secondProject = Projects.createProject(secondFolder.toFile(), BufferedImage.class)
+        secondProject.syncChanges()
+        onFx {
+            // The image belongs to the disposable test project.
+            gui.allViewers.each { it.imageData?.setChanged(false) }
+            gui.setProject(secondProject)
+        }
+        assert !Files.exists(descriptor)
+        assert tool('list_scripts', [:], true).contains('enable Local MCP')
+        println 'PASS: stdio MCP proposal, revision-checked edit, confirmed run, stale input refusal, and project revocation.'
+    } finally {
+        client.destroyForcibly()
+        client.waitFor(5, TimeUnit.SECONDS)
+    }
 
     def light = onFx { QuPathStyleManager.availableStylesProperty().find { it.colorScheme == ColorScheme.LIGHT } }
     if (light != null) {
