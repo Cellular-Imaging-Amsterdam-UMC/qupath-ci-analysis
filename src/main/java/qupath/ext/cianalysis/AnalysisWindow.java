@@ -111,19 +111,19 @@ final class AnalysisWindow {
     private boolean closed;
 
     AnalysisWindow(QuPathGUI qupath, Runnable onClosed) {
-        this(qupath, onClosed, null, null);
+        this(qupath, onClosed, qupath.getStage(), null, null);
     }
 
-    private AnalysisWindow(QuPathGUI qupath, Runnable onClosed, ImageData<BufferedImage> sample,
+    private AnalysisWindow(QuPathGUI qupath, Runnable onClosed, javafx.stage.Window owner, ImageData<BufferedImage> sample,
                            com.google.gson.JsonObject workflowSettings) {
         this.qupath = qupath;
         workflowMode = workflowSettings != null;
         pythonSetting = workflowMode ? new javafx.beans.property.SimpleStringProperty(
                 AnalysisResults.string(workflowSettings, "python", PYTHON.get())) : PYTHON;
         output = new OutputPane(stage, qupath, files, this::message);
-        stage.initOwner(qupath.getStage());
+        stage.initOwner(owner);
         stage.setTitle(CIAnalysisExtension.NAME + (workflowMode ? " · Workflow settings" : ""));
-        if (workflowMode) stage.initModality(javafx.stage.Modality.WINDOW_MODAL);
+        if (workflowMode && owner == qupath.getStage()) stage.initModality(javafx.stage.Modality.WINDOW_MODAL);
         stage.setMinWidth(830);
         stage.setMinHeight(510);
         CIAnalysisExtension.Icon.apply(stage);
@@ -190,9 +190,9 @@ final class AnalysisWindow {
         if (!workflowMode) message("Ready");
     }
 
-    static com.google.gson.JsonObject workflow(QuPathGUI gui, ImageData<BufferedImage> sample,
+    static com.google.gson.JsonObject workflow(QuPathGUI gui, javafx.stage.Window owner, ImageData<BufferedImage> sample,
                                               com.google.gson.JsonObject previous) {
-        var dialog = new AnalysisWindow(gui, () -> {}, sample, previous);
+        var dialog = new AnalysisWindow(gui, () -> {}, owner, sample, previous);
         dialog.stage.showAndWait();
         return dialog.workflowResult;
     }
@@ -252,7 +252,7 @@ final class AnalysisWindow {
     }
 
     private void addExample(MenuButton menu, String title, String resource) {
-        var item = new MenuItem(title);
+        var item = CiUi.item(title);
         item.setOnAction(event -> {
             if (canReplaceScript())
                 loadScript(null, AnalysisAssets.text("examples/" + resource));
@@ -547,7 +547,7 @@ final class AnalysisWindow {
         try (var paths = Files.list(directory)) {
             for (var path : paths.filter(AnalysisWindow::isPythonFile).sorted(Comparator.comparing(
                     item -> item.getFileName().toString().toLowerCase(Locale.ROOT))).toList()) {
-                var item = new MenuItem(path.getFileName().toString());
+                var item = CiUi.item(path.getFileName().toString());
                 item.setOnAction(event -> {
                     if (canReplaceScript())
                         readScript(path, path);
@@ -562,7 +562,7 @@ final class AnalysisWindow {
     }
 
     private void emptyScripts() {
-        var item = new MenuItem("No project scripts");
+        var item = CiUi.item("No project scripts");
         item.setDisable(true);
         scripts.getItems().add(item);
     }

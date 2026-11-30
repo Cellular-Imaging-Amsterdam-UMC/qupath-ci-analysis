@@ -15,7 +15,12 @@ import java.util.function.*;
 
 public final class WorkflowAnalysis {
     public static JsonObject configure(QuPathGUI gui, ImageData<BufferedImage> sample, JsonObject old) throws IOException {
-        return AnalysisWindow.workflow(gui, sample, old);
+        return configure(gui, gui.getStage(), sample, old);
+    }
+
+    public static JsonObject configure(QuPathGUI gui, javafx.stage.Window owner,
+                                       ImageData<BufferedImage> sample, JsonObject old) throws IOException {
+        return AnalysisWindow.workflow(gui, owner, sample, old);
     }
 
     public static List<ProjectImageEntry<BufferedImage>> run(QuPathGUI gui, Project<BufferedImage> project,
@@ -59,7 +64,8 @@ public final class WorkflowAnalysis {
                 throw new IOException("CI Analysis could not finish: " + job.logText());
             progress.accept(0.98, "Saving results");
             OutputPane.writeAtomically(directory.resolve("analysis.zip"), path ->
-                    RunArchive.write(path, result, new RunArchive.Selection(result.items(), true, true), job.logText()));
+                                        RunArchive.write(path, result, new RunArchive.Selection(result.items(), true, true),
+                            job.logText(), job.hasScriptOutput()));
         }
     }
 
@@ -114,6 +120,12 @@ public final class WorkflowAnalysis {
         request.add("sources", sources);
         progress.accept(0.8, "Running Python once over the combined measurements");
         return request;
+    }
+
+    public static boolean resultsAvailable(Path archive) { return ArchivedResults.available(archive); }
+
+    public static void showResults(QuPathGUI gui, javafx.stage.Window owner, Path archive) {
+        ScriptResultsDialog.show(gui, owner, archive);
     }
 
     private WorkflowAnalysis() {}

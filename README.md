@@ -70,6 +70,10 @@ the Text tab report progress and errors per image. Tables with matching titles
 are combined with project image and entry ID columns. Individual outputs are
 available in the result menu, and linked results can open their source image.
 
+When CI Analysis runs as a workflow step, its **Results** button opens the same result
+views in a dedicated **Script Results** window. Use the per-tab save buttons or
+**Save Run…** to export the selected output.
+
 ## AI Help
 
 1. Open a local project, open **AI Help**, and select **Claude Code** or **Codex**.

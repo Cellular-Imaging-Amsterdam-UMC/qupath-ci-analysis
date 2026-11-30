@@ -284,8 +284,8 @@ final class OutputPane extends VBox {
             svgMenu.setId(prefix + "-svg");
             svgMenu.setVisible(false);
             svgMenu.managedProperty().bind(svgMenu.visibleProperty());
-            var saveSvg = new MenuItem("Save SVG…");
-            var copySvg = new MenuItem("Copy SVG");
+            var saveSvg = CiUi.item("Save SVG…");
+            var copySvg = CiUi.item("Copy SVG");
             saveSvg.setOnAction(event -> saveVector(items.getValue()));
             copySvg.setOnAction(event -> copyVector(items.getValue()));
             svgMenu.getItems().setAll(saveSvg, copySvg);

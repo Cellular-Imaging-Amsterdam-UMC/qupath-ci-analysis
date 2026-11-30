@@ -32,7 +32,7 @@ public final class CIAnalysisExtension implements QuPathExtension {
         installed = true;
         var menu = qupath.getMenu("Extensions>" + NAME, true);
         menu.setGraphic(Icon.view(16));
-        var open = new MenuItem("Open Analysis…");
+        var open = CiUi.item("Open Analysis…");
         open.setOnAction(event -> {
             if (window == null)
                 window = new AnalysisWindow(qupath, () -> window = null);

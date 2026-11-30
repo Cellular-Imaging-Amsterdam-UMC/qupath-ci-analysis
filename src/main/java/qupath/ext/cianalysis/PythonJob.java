@@ -23,6 +23,7 @@ final class PythonJob {
     private final StringBuilder log = new StringBuilder();
     private boolean logTrimmed;
     private boolean stableLog;
+    private boolean scriptOutput;
     private Process process;
     private String runtimeVersion;
 
@@ -42,6 +43,7 @@ final class PythonJob {
 
     AnalysisResults run(Path python, String source, AnalysisInput input) throws IOException, InterruptedException {
         var started = Instant.now();
+        scriptOutput = false;
         JsonObject request;
         RunFiles run = null;
         boolean handedOff = false;
@@ -62,7 +64,10 @@ final class PythonJob {
             Files.writeString(script, source, StandardCharsets.UTF_8);
             Files.createDirectory(run.path().resolve("output"));
             append("Running Python…" + System.lineSeparator());
-            int exit = execute(python, run.path(), List.of(script.toString(), run.path().resolve("request.json").toString()));
+            int exit = execute(python, run.path(), List.of(script.toString(), run.path().resolve("request.json").toString()), line -> {
+                if (!line.isBlank()) scriptOutput = true;
+                append(line);
+            });
             checkCancelled();
             if (exit != 0)
                 append(System.lineSeparator() + "Python exited with code " + exit + "." + System.lineSeparator());
@@ -75,6 +80,8 @@ final class PythonJob {
                 run.close();
         }
     }
+
+    boolean hasScriptOutput() { return scriptOutput; }
 
     int test(Path python) throws IOException, InterruptedException {
         try (var run = RunFiles.create()) {

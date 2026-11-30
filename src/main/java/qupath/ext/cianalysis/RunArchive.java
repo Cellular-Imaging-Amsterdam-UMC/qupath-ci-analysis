@@ -19,6 +19,10 @@ final class RunArchive {
     record Selection(List<AnalysisResults.Item> items, boolean text, boolean measurements) {}
 
     static void write(Path target, AnalysisResults run, Selection selection, String log) throws IOException {
+        write(target, run, selection, log, !log.isBlank());
+    }
+
+    static void write(Path target, AnalysisResults run, Selection selection, String log, boolean scriptOutput) throws IOException {
         try (var zip = new ZipOutputStream(Files.newOutputStream(target), StandardCharsets.UTF_8)) {
             text(zip, "script.py", run.provenance().script());
             text(zip, "request.json", GSON.toJson(run.provenance().request()));
@@ -30,6 +34,8 @@ final class RunArchive {
             manifest.addProperty("python_version", run.provenance().pythonVersion());
             manifest.addProperty("exit_code", run.exitCode());
             manifest.addProperty("measurement_snapshots", selection.measurements());
+            manifest.addProperty("has_results", selection.text() && scriptOutput
+                    || selection.items().stream().anyMatch(item -> item.error() == null && item.path() != null));
             if (selection.measurements())
                 measurements(zip, "", run);
 
@@ -51,27 +57,47 @@ final class RunArchive {
             int number = 0;
             var artifacts = new JsonArray();
             for (var item : selection.items()) {
-                if (item.error() != null || item.path() == null)
-                    continue;
                 var spec = new JsonObject();
+                spec.addProperty("title", item.title());
+                spec.addProperty("kind", item.kind().name().toLowerCase(Locale.ROOT));
+                if (item.error() != null || item.path() == null) {
+                    if (item.error() != null) {
+                        spec.addProperty("error", item.error());
+                        artifacts.add(spec);
+                    }
+                    continue;
+                }
                 var name = safeName(item.path().getFileName().toString());
                 String folder = "results/" + (++number) + "/";
                 String file = folder + name;
                 file(zip, file, item.path());
                 spec.addProperty("path", file);
-                spec.addProperty("title", item.title());
-                spec.addProperty("kind", item.kind().name().toLowerCase(Locale.ROOT));
+                if (item.source() != null) spec.addProperty("source", item.source());
+                if (item.idColumn() != null) spec.addProperty("object_id_column", item.idColumn());
+                if (item.region() != null) {
+                    var region = item.region();
+                    var coordinates = new JsonArray();
+                    for (int value : new int[]{region.getX(), region.getY(), region.getWidth(), region.getHeight(),
+                            region.getZ(), region.getT()}) coordinates.add(value);
+                    spec.add("region", coordinates);
+                }
                 if (item.svg() != null) {
                     String svg = file;
                     if (!item.svgOnly()) {
                         svg = folder + safeName(item.svg().getFileName().toString());
+                        if (svg.equals(file)) svg = folder + "vector.svg";
                         file(zip, svg, item.svg());
                     }
                     spec.addProperty("svg", svg);
                 }
-                if (item.origin() != null) {
-                    spec.addProperty("image", item.origin().name());
-                    spec.addProperty("project_entry_id", item.origin().entryId());
+                var origin = item.origin();
+                if (origin == null && run.input() != null && run.input().image != null)
+                    origin = run.input().image.reference();
+                if (origin != null) {
+                    spec.addProperty("image", origin.name());
+                    spec.addProperty("project_entry_id", origin.entryId());
+                    spec.addProperty("server_path", origin.serverPath());
+                    if (origin.projectPath() != null) spec.addProperty("project_path", origin.projectPath().toString());
                 }
                 if (item.scatter() != null) {
                     var scatter = item.scatter();
