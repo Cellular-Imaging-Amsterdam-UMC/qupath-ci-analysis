@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
 
 final class PythonJob {
     private static final int LOG_LIMIT = 96 * 1024;
@@ -42,6 +41,10 @@ final class PythonJob {
     }
 
     AnalysisResults run(Path python, String source, AnalysisInput input) throws IOException, InterruptedException {
+        return run(python, source, input, null);
+    }
+
+    AnalysisResults run(Path python, String source, AnalysisInput input, Path capturedText) throws IOException, InterruptedException {
         var started = Instant.now();
         scriptOutput = false;
         JsonObject request;
@@ -64,10 +67,14 @@ final class PythonJob {
             Files.writeString(script, source, StandardCharsets.UTF_8);
             Files.createDirectory(run.path().resolve("output"));
             append("Running Python…" + System.lineSeparator());
-            int exit = execute(python, run.path(), List.of(script.toString(), run.path().resolve("request.json").toString()), line -> {
-                if (!line.isBlank()) scriptOutput = true;
-                append(line);
-            });
+            int exit;
+            try (var text = capturedText == null ? null : Files.newBufferedWriter(capturedText, StandardCharsets.UTF_8)) {
+                exit = execute(python, run.path(), List.of(script.toString(), run.path().resolve("request.json").toString()), line -> {
+                    if (!line.isBlank()) scriptOutput = true;
+                    if (text != null) text.write(line);
+                    append(line);
+                });
+            }
             checkCancelled();
             if (exit != 0)
                 append(System.lineSeparator() + "Python exited with code " + exit + "." + System.lineSeparator());
@@ -99,6 +106,10 @@ final class PythonJob {
         }
     }
 
+    int report(Path python, Path folder, Path script, Path request) throws IOException, InterruptedException {
+        return execute(python, folder, List.of(script.toString(), request.toString()));
+    }
+
     private int execute(Path python, Path folder, List<String> arguments) throws IOException, InterruptedException {
         return execute(python, folder, arguments, this::append);
     }
@@ -116,7 +127,10 @@ final class PythonJob {
         return runtimeVersion;
     }
 
-    private int execute(Path python, Path folder, List<String> arguments, Consumer<String> output)
+    @FunctionalInterface
+    private interface ProcessOutput { void accept(String chunk) throws IOException; }
+
+    private int execute(Path python, Path folder, List<String> arguments, ProcessOutput output)
             throws IOException, InterruptedException {
         var command = new ArrayList<>(List.of(python.toString(), "-u", "-B", "-X", "utf8"));
         command.addAll(arguments);

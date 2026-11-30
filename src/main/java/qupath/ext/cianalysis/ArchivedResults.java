@@ -33,7 +33,9 @@ final class ArchivedResults {
         }
     }
 
-    static Loaded load(Path archive) throws IOException {
+    static Loaded load(Path archive) throws IOException { return load(archive, true); }
+
+    static Loaded load(Path archive, boolean includeMeasurements) throws IOException {
         try (var zip = new ZipFile(archive.toFile(), StandardCharsets.UTF_8)) {
             var manifest = manifest(zip);
             var definitions = AnalysisResults.array(manifest, "artifacts");
@@ -67,7 +69,7 @@ final class ArchivedResults {
                             optional(spec, "object_id_column"), region(spec), null, points, origin(spec),
                             svg == null ? null : extract(zip, run.path(), svg, "results/")));
                 }
-                if (manifest.has("measurement_snapshots") && manifest.get("measurement_snapshots").getAsBoolean()) {
+                if (includeMeasurements && manifest.has("measurement_snapshots") && manifest.get("measurement_snapshots").getAsBoolean()) {
                     for (var entry : AnalysisResults.object(request, "sources").entrySet()) {
                         var source = entry.getValue().getAsJsonObject();
                         extract(zip, run.path(), required(source, "path"), "input/");
@@ -84,6 +86,16 @@ final class ArchivedResults {
             }
         } catch (RuntimeException error) {
             throw new IOException("Invalid CI Analysis archive: " + PythonJob.describe(error), error);
+        }
+    }
+
+    static boolean saveScriptText(Path archive, Path target) throws IOException {
+        try (var zip = new ZipFile(archive.toFile(), StandardCharsets.UTF_8)) {
+            var entry = zip.getEntry("script-text.txt");
+            if (entry == null && !manifest(zip).has("script_output")) entry = zip.getEntry("text.txt");
+            if (entry == null || entry.isDirectory()) return false;
+            try (var text = zip.getInputStream(entry)) { Files.copy(text, target); }
+            return true;
         }
     }
 

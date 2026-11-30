@@ -19,10 +19,11 @@ final class RunArchive {
     record Selection(List<AnalysisResults.Item> items, boolean text, boolean measurements) {}
 
     static void write(Path target, AnalysisResults run, Selection selection, String log) throws IOException {
-        write(target, run, selection, log, !log.isBlank());
+        write(target, run, selection, log, !log.isBlank(), null);
     }
 
-    static void write(Path target, AnalysisResults run, Selection selection, String log, boolean scriptOutput) throws IOException {
+    static void write(Path target, AnalysisResults run, Selection selection, String log, boolean scriptOutput,
+                      Path capturedText) throws IOException {
         try (var zip = new ZipOutputStream(Files.newOutputStream(target), StandardCharsets.UTF_8)) {
             text(zip, "script.py", run.provenance().script());
             text(zip, "request.json", GSON.toJson(run.provenance().request()));
@@ -30,6 +31,10 @@ final class RunArchive {
                 text(zip, "text.txt", log);
             var manifest = new JsonObject();
             manifest.addProperty("version", 1);
+            if (capturedText != null) {
+                manifest.addProperty("script_output", scriptOutput);
+                if (scriptOutput) file(zip, "script-text.txt", capturedText);
+            }
             manifest.addProperty("started_at", run.provenance().started().toString());
             manifest.addProperty("python_version", run.provenance().pythonVersion());
             manifest.addProperty("exit_code", run.exitCode());

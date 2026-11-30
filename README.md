@@ -8,7 +8,7 @@ annotation and detection overlays.
 ## Install
 
 Use QuPath 0.7.0 and enable the extension by copying
-`qupath-ci-analysis-0.5.2.jar` into your QuPath extensions directory. Keep one
+`qupath-ci-analysis-0.5.3.jar` into your QuPath extensions directory. Keep one
 CI Analysis JAR in that directory.
 Restart QuPath and choose **Extensions → CI Analysis → Open Analysis…**.
 
@@ -33,6 +33,21 @@ Save any edits to the active image before exporting.
 The workflow editor offers the same **Export** settings. Its export folder is
 the step folder for the run. It also includes workflow-run.json with the run
 outcome, input images and status of every step.
+
+## Save script results from a workflow
+
+Connect the Results output on CI Analysis to **Save Results** in CI Workflow.
+The step preserves complete standard output and error output, CSV/TSV tables,
+plots (with original SVGs where available), and images in per-analysis folders.
+Multiple Analysis steps can share one Save Results node. Enable the optional
+PDF for one report containing the connected analyses. The PDF lays out wide
+tables in column groups with repeated row numbers. SVG-only plots are rendered
+for the report. Their original vector files are saved alongside the report.
+
+For an independent Python installation, run
+python -m pip install reportlab==4.4.10 resvg_py==0.5.0 in the interpreter configured under
+**CI Analysis → Settings** before using the PDF option. QuPath Standalone Full
+installs these dependencies with its Python environment.
 
 ## Run an analysis
 

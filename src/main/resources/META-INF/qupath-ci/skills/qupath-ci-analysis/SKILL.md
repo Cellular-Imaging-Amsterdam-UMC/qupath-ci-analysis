@@ -13,3 +13,8 @@ To export project images, annotations or CSV measurements with a run summary,
 use the EXPORT step through workflow tools. Choose at least one of images,
 annotations, annotationMeasurements and detectionMeasurements. The same
 export is available interactively in CI Analysis.
+
+For script outputs, connect ANALYSIS to SAVE_RESULTS on the RESULTS port.
+SAVE_RESULTS can collect several independent analyses into separate source
+folders and can generate one PDF (pdf: true). The original text, CSV/TSV,
+plots and images are always saved first.

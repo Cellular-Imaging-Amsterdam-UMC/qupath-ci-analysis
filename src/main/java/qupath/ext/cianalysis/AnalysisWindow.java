@@ -61,6 +61,8 @@ final class AnalysisWindow {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT);
     private static final String STARTER = AnalysisAssets.text("measurement-summary.py");
     private static final StringProperty PYTHON = PathPrefs.createPersistentPreference("ciAnalysisPythonExecutable", "");
+
+    static String preferredPython() { return PYTHON.get(); }
     private final QuPathGUI qupath;
     private final boolean workflowMode;
     private final StringProperty pythonSetting;

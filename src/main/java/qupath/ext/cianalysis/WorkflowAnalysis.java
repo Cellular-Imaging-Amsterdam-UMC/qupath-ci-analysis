@@ -59,13 +59,16 @@ public final class WorkflowAnalysis {
     private static void save(PythonJob job, Path interpreter, String script, AnalysisInput input,
                              Path directory, BiConsumer<Double, String> progress) throws Exception {
         progress.accept(0.0, "Collecting measurements");
-        try (var result = job.run(interpreter, script, input)) {
-            if (result.exitCode() != 0)
-                throw new IOException("CI Analysis could not finish: " + job.logText());
-            progress.accept(0.98, "Saving results");
-            OutputPane.writeAtomically(directory.resolve("analysis.zip"), path ->
-                                        RunArchive.write(path, result, new RunArchive.Selection(result.items(), true, true),
-                            job.logText(), job.hasScriptOutput()));
+        try (var files = RunFiles.create()) {
+            var capturedText = files.path().resolve("script-text.txt");
+            try (var result = job.run(interpreter, script, input, capturedText)) {
+                if (result.exitCode() != 0)
+                    throw new IOException("CI Analysis could not finish: " + job.logText());
+                progress.accept(0.98, "Saving results");
+                OutputPane.writeAtomically(directory.resolve("analysis.zip"), path ->
+                        RunArchive.write(path, result, new RunArchive.Selection(result.items(), true, true),
+                                job.logText(), job.hasScriptOutput(), capturedText));
+            }
         }
     }
 
