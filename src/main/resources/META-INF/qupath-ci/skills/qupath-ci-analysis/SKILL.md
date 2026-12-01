@@ -16,5 +16,5 @@ export is available interactively in CI Analysis.
 
 For script outputs, connect ANALYSIS to SAVE_RESULTS on the RESULTS port.
 SAVE_RESULTS can collect several independent analyses into separate source
-folders and can generate one PDF (pdf: true). The original text, CSV/TSV,
-plots and images are always saved first.
+folders and can generate one PDF (pdf: true). Choose loose text, tables, plots and images independently of the PDF
+sections selected with pdfText, pdfTables, pdfPlots and pdfImages.

@@ -8,7 +8,7 @@ annotation and detection overlays.
 ## Install
 
 Use QuPath 0.7.0 and enable the extension by copying
-`qupath-ci-analysis-0.5.3.jar` into your QuPath extensions directory. Keep one
+`qupath-ci-analysis-0.5.4.jar` into your QuPath extensions directory. Keep one
 CI Analysis JAR in that directory.
 Restart QuPath and choose **Extensions → CI Analysis → Open Analysis…**.
 
@@ -31,16 +31,19 @@ with no matching objects are omitted.
 Save any edits to the active image before exporting.
 
 The workflow editor offers the same **Export** settings. Its export folder is
-the step folder for the run. It also includes workflow-run.json with the run
-outcome, input images and status of every step.
+the step folder for the run. Workflow exports use OME-Zarr for pixels and
+optional annotation and detection instance labels. The label-index CSVs link
+integer labels to QuPath objects. Measurement tables are separate CSVs.
+The export also includes workflow-run.json with the run outcome, input images
+and status of every step.
 
 ## Save script results from a workflow
 
 Connect the Results output on CI Analysis to **Save Results** in CI Workflow.
 The step preserves complete standard output and error output, CSV/TSV tables,
 plots (with original SVGs where available), and images in per-analysis folders.
-Multiple Analysis steps can share one Save Results node. Enable the optional
-PDF for one report containing the connected analyses. The PDF lays out wide
+Multiple Analysis steps can share one Save Results node. Select the loose
+files and the sections in the optional PDF report independently. The PDF lays out wide
 tables in column groups with repeated row numbers. SVG-only plots are rendered
 for the report. Their original vector files are saved alongside the report.
 

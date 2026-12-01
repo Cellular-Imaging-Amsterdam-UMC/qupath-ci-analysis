@@ -35,27 +35,33 @@ import java.util.function.BooleanSupplier;
 /** Exports project data using QuPath's image writer, GeoJSON and measurement tables. */
 public final class ProjectExport {
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
-    private record Options(boolean images, boolean annotations, boolean annotationMeasurements, boolean detectionMeasurements) {
-        boolean any() { return images || annotations || annotationMeasurements || detectionMeasurements; }
+    private record Options(boolean images, boolean annotations, boolean annotationMeasurements, boolean detectionMeasurements,
+                           boolean detectionLabels) {
+        boolean any() { return images || annotations || annotationMeasurements || detectionMeasurements || detectionLabels; }
     }
-    private static final Options DEFAULTS = new Options(true, true, true, true);
+    private static final Options DEFAULTS = new Options(true, true, true, true, false);
     private record Form(VBox content, List<CheckBox> choices) {
         Options options() {
             return new Options(choices.get(0).isSelected(), choices.get(1).isSelected(), choices.get(2).isSelected(),
-                    choices.get(3).isSelected());
+                    choices.get(3).isSelected(), choices.get(4).isSelected());
         }
     }
 
-    private static Form form(Options settings) {
-        var checks = List.of(new CheckBox("Images (OME-TIFF)"), new CheckBox("Annotations (GeoJSON)"),
-                new CheckBox("Annotation measurements (CSV)"), new CheckBox("Detection measurements (CSV)"));
-        var selection = List.of(settings.images(), settings.annotations(), settings.annotationMeasurements(), settings.detectionMeasurements());
+    private static Form form(Options settings, boolean workflow) {
+        var checks = List.of(new CheckBox(workflow ? "Images (OME-Zarr)" : "Images (OME-TIFF)"),
+                new CheckBox(workflow ? "Annotation instance labels (OME-Zarr)" : "Annotations (GeoJSON)"),
+                new CheckBox("Annotation measurements (CSV)"), new CheckBox("Detection measurements (CSV)"),
+                new CheckBox("Detection instance labels (OME-Zarr)"));
+        var selection = List.of(settings.images(), settings.annotations(), settings.annotationMeasurements(),
+                settings.detectionMeasurements(), settings.detectionLabels());
         for (int i = 0; i < checks.size(); i++) checks.get(i).setSelected(selection.get(i));
-        return new Form(new VBox(9, checks.toArray(CheckBox[]::new)), checks);
+        var body = new VBox(9, checks.toArray(CheckBox[]::new));
+        if (!workflow) body.getChildren().remove(checks.getLast());
+        return new Form(body, checks);
     }
 
     public static JsonObject configure(QuPathGUI gui, Window owner, ImageData<BufferedImage> image, JsonObject config) {
-        var form = form(config.isEmpty() ? DEFAULTS : JSON.fromJson(config, Options.class));
+        var form = form(config.isEmpty() ? new Options(true, true, true, true, true) : JSON.fromJson(config, Options.class), true);
         var explanation = new Label("Exports are saved in this step's workflow run folder, alongside a summary.");
         explanation.setWrapText(true);
         form.content().getChildren().add(explanation);
@@ -96,7 +102,7 @@ public final class ProjectExport {
             Dialogs.showErrorMessage("CI Analysis · Export", "Save the active image first so the export includes its latest data.");
             return;
         }
-        var options = configureDialog(owner, form(DEFAULTS), "Continue");
+        var options = configureDialog(owner, form(DEFAULTS, false), "Continue");
         if (options.isEmpty() || gui.getProject() != project) return;
         var chooser = new DirectoryChooser();
         chooser.setTitle("Choose the parent folder for the export");
@@ -106,8 +112,7 @@ public final class ProjectExport {
         var task = new Task<Path>() {
             @Override protected Path call() throws Exception {
                 var folder = Files.createTempDirectory(parent.toPath(), "ci-export-");
-                ProjectExport.run(gui, project, selected.get(), JSON.toJsonTree(options.get()).getAsJsonObject(), folder,
-                        cancelled::get, (fraction, detail) -> { updateProgress(fraction, 1); updateMessage(detail); });
+                ProjectExport.export(selected.get(), options.get(), folder, false, cancelled::get, (fraction, detail) -> { updateProgress(fraction, 1); updateMessage(detail); });
                 return folder;
             }
         };
@@ -154,7 +159,11 @@ public final class ProjectExport {
     public static List<ProjectImageEntry<BufferedImage>> run(QuPathGUI gui, Project<BufferedImage> project,
             List<ProjectImageEntry<BufferedImage>> entries, JsonObject config, Path folder,
             BooleanSupplier cancelled, BiConsumer<Double, String> progress) throws Exception {
-        var options = JSON.fromJson(config, Options.class);
+        return export(entries, JSON.fromJson(config, Options.class), folder, true, cancelled, progress);
+    }
+
+    private static List<ProjectImageEntry<BufferedImage>> export(List<ProjectImageEntry<BufferedImage>> entries,
+            Options options, Path folder, boolean workflow, BooleanSupplier cancelled, BiConsumer<Double, String> progress) throws Exception {
         if (options == null || !options.any()) throw new IllegalArgumentException("Choose at least one export type.");
         var start = Instant.now();
         var imageReports = new ArrayList<Map<String, Object>>();
@@ -182,13 +191,21 @@ public final class ProjectExport {
                     var data = entry.readImageData();
                     try (var server = data.getServer()) {
                         if (options.images()) {
-                            var path = sub.resolve("image.ome.tif");
-                            write(path, () -> OMEPyramidWriter.writeImage(server, path.toString(),
+                            var path = sub.resolve(workflow ? "image.ome.zarr" : "image.ome.tif");
+                            if (workflow) NgffExport.image(server, path, cancelled);
+                            else write(path, () -> OMEPyramidWriter.writeImage(server, path.toString(),
                                     OMEPyramidWriter.CompressionType.LZW, null, true, true));
                             files.add(relative(folder, path));
                         }
                         check(cancelled);
-                        if (options.annotations()) {
+                        if (workflow) {
+                            var source = options.images() ? sub.resolve("image.ome.zarr") : null;
+                            if (options.annotations() && !data.getHierarchy().getAnnotationObjects().isEmpty())
+                                for (var label : NgffExport.labels(data, sub, source, true, cancelled)) files.add(relative(folder, label));
+                            check(cancelled);
+                            if (options.detectionLabels() && !data.getHierarchy().getDetectionObjects().isEmpty())
+                                for (var label : NgffExport.labels(data, sub, source, false, cancelled)) files.add(relative(folder, label));
+                        } else if (options.annotations()) {
                             var path = sub.resolve("annotations.geojson");
                             write(path, () -> PathIO.exportObjectsAsGeoJSON(path, data.getHierarchy().getAnnotationObjects(),
                                     PathIO.GeoJsonExportOptions.FEATURE_COLLECTION));

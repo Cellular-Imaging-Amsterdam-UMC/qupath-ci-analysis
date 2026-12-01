@@ -31,7 +31,12 @@ public final class CIAnalysisExtension implements QuPathExtension {
             return;
         installed = true;
         var menu = qupath.getMenu("Extensions>" + NAME, true);
-        menu.setGraphic(Icon.view(16));
+        var menuIcon = new javafx.scene.image.ImageView(new javafx.scene.image.Image(
+                CIAnalysisExtension.class.getResourceAsStream("workflow-step.png")));
+        menuIcon.setFitWidth(16);
+        menuIcon.setFitHeight(16);
+        menuIcon.setPreserveRatio(true);
+        menu.setGraphic(menuIcon);
         var open = CiUi.item("Open Analysis…");
         open.setOnAction(event -> {
             if (window == null)

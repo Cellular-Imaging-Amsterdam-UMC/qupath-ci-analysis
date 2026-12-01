@@ -21,13 +21,44 @@ import java.util.function.BooleanSupplier;
 public final class SaveResults {
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
 
+    private record Selection(boolean text, boolean tables, boolean plots, boolean images, boolean pdf,
+                             boolean pdfText, boolean pdfTables, boolean pdfPlots, boolean pdfImages) {
+        static Selection read(JsonObject config) {
+            return new Selection(flag(config, "text", true), flag(config, "tables", true),
+                    flag(config, "plots", true), flag(config, "images", true), flag(config, "pdf", false),
+                    flag(config, "pdfText", true), flag(config, "pdfTables", true),
+                    flag(config, "pdfPlots", true), flag(config, "pdfImages", true));
+        }
+        private static boolean flag(JsonObject config, String name, boolean legacy) {
+            return config.has(name) ? config.get(name).getAsBoolean() : legacy;
+        }
+        boolean valid() { return (text || tables || plots || images || pdf) && (!pdf || pdfText || pdfTables || pdfPlots || pdfImages); }
+        boolean sameAsPdf() { return text == pdfText && tables == pdfTables && plots == pdfPlots && images == pdfImages; }
+        Selection forPdf() { return new Selection(pdfText, pdfTables, pdfPlots, pdfImages, false, false, false, false, false); }
+        boolean includes(AnalysisResults.Kind kind) {
+            return switch (kind) { case TABLE -> tables; case PLOT -> plots; case IMAGE -> images; };
+        }
+    }
+
     public static JsonObject configure(QuPathGUI gui, Window owner, ImageData<BufferedImage> sample, JsonObject previous) {
-        var pdf = new CheckBox("Also create a single PDF report");
-        pdf.setSelected(previous.has("pdf") && previous.get("pdf").getAsBoolean());
-        var description = new Label("Saves all script text, tables, plots and images. Each connected CI Analysis step gets its own folder.");
-        var location = new Label("Project / workflow runs / workflow name / run date and time");
+        var settings = Selection.read(previous);
+        var text = option("Console text", settings.text());
+        var tables = option("Tables (CSV / TSV)", settings.tables());
+        var plots = option("Plots (PNG / SVG)", settings.plots());
+        var images = option("Images (PNG)", settings.images());
+        var pdf = option("Combined PDF report", settings.pdf());
+        var pdfText = option("Text", settings.pdfText());
+        var pdfTables = option("Tables", settings.pdfTables());
+        var pdfPlots = option("Plots", settings.pdfPlots());
+        var pdfImages = option("Images", settings.pdfImages());
+        var pdfOptions = new javafx.scene.layout.FlowPane(12, 8, pdfText, pdfTables, pdfPlots, pdfImages);
+        pdfOptions.disableProperty().bind(pdf.selectedProperty().not());
+        var description = new Label("Choose the loose files and the content of the optional PDF report.");
+        var location = new Label("Project → workflow name → runs → date and time");
         description.setWrapText(true);
         location.setWrapText(true);
+        description.setMaxWidth(420);
+        location.setMaxWidth(420);
         var dialog = CiUi.<JsonObject>dialog();
         dialog.initOwner(owner);
         dialog.initModality(Modality.NONE);
@@ -37,21 +68,47 @@ public final class SaveResults {
         CIAnalysisExtension.Icon.decorate(dialog);
         var button = new ButtonType("Save step", ButtonBar.ButtonData.OK_DONE);
         var pane = dialog.getDialogPane();
-        pane.setPrefWidth(475);
-        pane.setContent(new VBox(12, description, pdf, new Separator(), location));
+        dialog.setResizable(true);
+        pane.setMinWidth(465);
+        pane.setPrefWidth(495);
+        pane.setContent(new VBox(10, description, new Label("Files"), text, tables, plots, images,
+                new Separator(), pdf, pdfOptions, new Separator(), location));
         pane.getButtonTypes().setAll(ButtonType.CANCEL, button);
+        var noFiles = text.selectedProperty().or(tables.selectedProperty()).or(plots.selectedProperty())
+                .or(images.selectedProperty()).or(pdf.selectedProperty()).not();
+        var emptyPdf = pdfText.selectedProperty().or(pdfTables.selectedProperty()).or(pdfPlots.selectedProperty())
+                .or(pdfImages.selectedProperty()).not().and(pdf.selectedProperty());
+        pane.lookupButton(button).disableProperty().bind(noFiles.or(emptyPdf));
         dialog.setResultConverter(type -> {
             if (type != button) return null;
-            var result = new JsonObject();
-            result.addProperty("pdf", pdf.isSelected());
-            return result;
+            return JSON.toJsonTree(new Selection(text.isSelected(), tables.isSelected(), plots.isSelected(),
+                    images.isSelected(), pdf.isSelected(), pdfText.isSelected(), pdfTables.isSelected(),
+                    pdfPlots.isSelected(), pdfImages.isSelected())).getAsJsonObject();
         });
         return dialog.showAndWait().orElse(null);
     }
 
+    private static CheckBox option(String label, boolean enabled) {
+        var box = new CheckBox(label);
+        box.setSelected(enabled);
+        return box;
+    }
+
     public static void save(Map<String, Path> archives, JsonObject settings, Path output, String workflow,
                             BooleanSupplier cancelled, BiConsumer<Double, String> progress) throws Exception {
-        boolean pdf = settings.has("pdf") && settings.get("pdf").getAsBoolean();
+        var selection = Selection.read(settings);
+        if (!selection.valid()) throw new IllegalArgumentException("Select an output and at least one PDF section when creating a PDF.");
+        try (var temporary = selection.pdf() ? RunFiles.create() : null) {
+            writeResults(archives, selection, output, workflow, temporary, cancelled, progress);
+        }
+    }
+
+    private static void writeResults(Map<String, Path> archives, Selection selection, Path output, String workflow,
+                                     RunFiles temporary, BooleanSupplier cancelled, BiConsumer<Double, String> progress) throws Exception {
+        boolean pdf = selection.pdf();
+        var reportSources = new JsonArray();
+        var reportRoot = pdf ? Files.createDirectory(temporary.path().resolve("sources")) : null;
+
         var sources = new JsonArray();
         var manifest = new JsonObject();
         manifest.addProperty("version", 1);
@@ -64,22 +121,30 @@ public final class SaveResults {
             var id = source.getKey();
             if (!id.matches("[A-Za-z0-9_-]{1,60}")) throw new IOException("Invalid analysis step identifier.");
             progress.accept((pdf ? .68 : .95) * position++ / archives.size(), "Saving results from " + id);
-            sources.add(saveOne(id, source.getValue(), root, cancelled));
+            sources.add(saveOne(id, source.getValue(), root, selection, cancelled));
+            if (pdf) {
+                if (selection.sameAsPdf()) reportSources.add(sources.get(sources.size() - 1));
+                else reportSources.add(saveOne(id, source.getValue(), reportRoot, selection.forPdf(), cancelled));
+            }
         }
         Files.writeString(root.resolve("results.json"), JSON.toJson(manifest));
         if (pdf) {
             progress.accept(.70, "Preparing the PDF report");
-            buildPdf(root, manifest, cancelled, progress);
+            var report = manifest.deepCopy();
+            report.add("analyses", reportSources);
+            if (!selection.sameAsPdf())
+                report.addProperty("base", reportRoot.toString());
+            buildPdf(root, report, cancelled, progress);
         }
         check(cancelled);
     }
 
-    private static JsonObject saveOne(String id, Path archive, Path root, BooleanSupplier cancelled) throws IOException {
+    private static JsonObject saveOne(String id, Path archive, Path root, Selection selection, BooleanSupplier cancelled) throws IOException {
         var base = Files.createDirectory(root.resolve(id));
         var saved = new JsonObject();
         saved.addProperty("step", id);
         var text = base.resolve("text.txt");
-        if (ArchivedResults.saveScriptText(archive, text)) saved.addProperty("text", relative(root, text));
+        if (selection.text() && ArchivedResults.saveScriptText(archive, text)) saved.addProperty("text", relative(root, text));
         var loaded = ArchivedResults.load(archive, false);
         var items = new JsonArray();
         saved.add("items", items);
@@ -88,6 +153,7 @@ public final class SaveResults {
             int index = 0;
             for (var item : result.items()) {
                 check(cancelled);
+                if (!selection.includes(item.kind())) continue;
                 var spec = new JsonObject();
                 spec.addProperty("title", item.title());
                 var type = item.kind().name().toLowerCase(Locale.ROOT);
@@ -122,7 +188,7 @@ public final class SaveResults {
                 Files.copy(Objects.requireNonNull(code, "PDF renderer missing"), script);
             }
             var input = manifest.deepCopy();
-            input.addProperty("base", root.toString());
+            if (!input.has("base")) input.addProperty("base", root.toString());
             var request = temporary.path().resolve("report-request.json");
             var job = new PythonJob();
             var interpreter = PythonJob.interpreter(AnalysisWindow.preferredPython());
