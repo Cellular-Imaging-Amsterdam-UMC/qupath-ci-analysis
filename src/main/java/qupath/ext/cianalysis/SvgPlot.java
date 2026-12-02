@@ -13,6 +13,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.util.Locale;
 
 final class SvgPlot {
@@ -53,6 +54,24 @@ final class SvgPlot {
     static byte[] bytes(Path path) throws IOException {
         requireSize(path);
         return Files.readAllBytes(path);
+    }
+
+    static byte[] export(AnalysisResults.Item item, int width, int height) throws IOException {
+        if (item.svg() != null)
+            return bytes(item.svg());
+        var png = item.path();
+        if (width <= 0 || height <= 0)
+            throw new IOException("The PNG plot dimensions are unavailable.");
+        long maxPngBytes = (MAX_BYTES - 1024) * 3 / 4;
+        if (Files.size(png) > maxPngBytes)
+            throw new IOException("Embedding this PNG exceeds the 16 MiB SVG plot limit.");
+        var encoded = Base64.getEncoder().encodeToString(Files.readAllBytes(png));
+        return String.format(Locale.ROOT, """
+                <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+                     width="%1$d" height="%2$d" viewBox="0 0 %1$d %2$d">
+                  <image width="%1$d" height="%2$d" xlink:href="data:image/png;base64,%3$s"/>
+                </svg>
+                """, width, height, encoded).getBytes(StandardCharsets.UTF_8);
     }
 
     static boolean copy(byte[] bytes) {

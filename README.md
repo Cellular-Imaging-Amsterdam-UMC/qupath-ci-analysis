@@ -40,7 +40,7 @@ and status of every step.
 ## Save script results from a workflow
 
 Connect the Results output on CI Analysis to **Save Results** in CI Workflow.
-The step preserves complete standard output and error output, CSV/TSV tables,
+The step saves complete standard output and error output, CSV tables,
 plots (with original SVGs where available), and images in per-analysis folders.
 Multiple Analysis steps can share one Save Results node. Select the loose
 files and the sections in the optional PDF report independently. The PDF lays out wide
@@ -89,10 +89,9 @@ crops, and Python-generated PNGs.
   locates the corresponding QuPath object. The **Interactive** toggle switches
   between the point view and the script's PNG. The first 1,000 rows supply points
   for the interactive preview.
-- In **Plots**, open **SVG** for **Save SVG…** and **Copy SVG** when the script
-  provides a vector file. A PNG and SVG with the same filename stem appear
+- In **Plots**, use **Save SVG…** or **Copy SVG**. A PNG and SVG with the same filename stem appear
   together. The PNG provides the preview, and **Save Run…** includes both files
-  when you select that plot. SVG-only plots also offer save and copy actions.
+  when you select that plot. For a PNG-only plot, the SVG actions embed the original PNG.
 - A QuPath-rendered PNG includes a scale bar when the source has physical pixel
   calibration and a legend for visible overlays. Use overlay labels to name
   classes. The PNG includes these elements when saved or copied.

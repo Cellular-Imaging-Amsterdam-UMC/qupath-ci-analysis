@@ -22,6 +22,7 @@ import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.Separator;
 import javafx.scene.control.SplitPane;
+import javafx.scene.control.TextField;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
@@ -70,6 +71,7 @@ final class AnalysisWindow {
     private final Stage stage = new Stage();
     private final PythonEditor editor = new PythonEditor();
     private final Label scriptName = new Label();
+    private final TextField workflowScriptName = new TextField();
     private final Label status = new Label();
     private final Label sourceInfo = new Label();
     private final Label fileName = new Label("No file chosen");
@@ -122,7 +124,7 @@ final class AnalysisWindow {
         workflowMode = workflowSettings != null;
         pythonSetting = workflowMode ? new javafx.beans.property.SimpleStringProperty(
                 AnalysisResults.string(workflowSettings, "python", PYTHON.get())) : PYTHON;
-        output = new OutputPane(stage, qupath, files, this::message);
+        output = workflowMode ? null : new OutputPane(stage, qupath, files, this::message);
         stage.initOwner(owner);
         stage.setTitle(CIAnalysisExtension.NAME + (workflowMode ? " · Workflow settings" : ""));
         if (workflowMode && owner == qupath.getStage()) stage.initModality(javafx.stage.Modality.WINDOW_MODAL);
@@ -145,8 +147,13 @@ final class AnalysisWindow {
         header.getStyleClass().add("analysis-header");
         header.setAlignment(Pos.CENTER_LEFT);
 
-        var body = new SplitPane(scriptPane(), output);
-        body.setDividerPositions(0.48);
+        var scriptPanel = scriptPane();
+        javafx.scene.Node body = scriptPanel;
+        if (!workflowMode) {
+            var split = new SplitPane(scriptPanel, output);
+            split.setDividerPositions(0.48);
+            body = split;
+        }
         var sourcePane = inputPane();
         var footer = new HBox(8, status, batch, stop, run);
         HBox.setHgrow(status, Priority.ALWAYS);
@@ -185,6 +192,8 @@ final class AnalysisWindow {
             annotations.setSelected(workflowSettings.has("annotations") && workflowSettings.get("annotations").getAsBoolean());
             detections.setSelected(!workflowSettings.has("detections") || workflowSettings.get("detections").getAsBoolean());
             loadScript(null, AnalysisResults.string(workflowSettings, "script", STARTER));
+            workflowScriptName.setText(AnalysisResults.string(workflowSettings, "scriptName",
+                    workflowSettings.has("script") ? "analysis.py" : "measurement-summary.py"));
             message("One script runs over measurements from all images routed to this step.");
         } else loadScript(null, STARTER);
         editor.textProperty().addListener((value, before, after) -> updateScriptName());
@@ -206,11 +215,18 @@ final class AnalysisWindow {
             message("Choose an object source and enter a Python script.");
             return;
         }
+        var filename = workflowScriptName.getText().strip();
+        if (!filename.matches("(?i)[\\p{L}\\p{N}_-][\\p{L}\\p{N} _.-]{0,76}\\.py")) {
+            message("Enter a Python filename ending in .py, without a folder.");
+            workflowScriptName.requestFocus();
+            return;
+        }
         var settings = new com.google.gson.JsonObject();
         settings.addProperty("annotations", annotations.isSelected());
         settings.addProperty("detections", detections.isSelected());
         settings.addProperty("python", pythonSetting.get());
         settings.addProperty("script", editor.getText());
+        settings.addProperty("scriptName", filename);
         workflowResult = settings;
         stage.hide();
     }
@@ -231,7 +247,12 @@ final class AnalysisWindow {
         scripts.setId("analysis-project-scripts");
         scripts.setOnShowing(event -> listScripts());
         var tools = new FlowPane(6, 6, scripts, examples(),
-                button("New", "analysis-new", () -> { if (canReplaceScript()) loadScript(null, STARTER); }),
+                button("New", "analysis-new", () -> {
+                    if (canReplaceScript()) {
+                        loadScript(null, STARTER);
+                        if (workflowMode) workflowScriptName.setText("measurement-summary.py");
+                    }
+                }),
                 button("Import…", "analysis-import", this::importScript),
                 button("Save", "analysis-script-save", () -> saveScript(false)),
                 button("Save As…", "analysis-script-save-as", () -> saveScript(true)));
@@ -240,6 +261,16 @@ final class AnalysisWindow {
         var code = new VirtualizedScrollPane<>(editor);
         VBox.setVgrow(code, Priority.ALWAYS);
         var panel = new VBox(8, label, scriptName, tools, code);
+        if (workflowMode) {
+            var filenameLabel = new Label("Script name");
+            filenameLabel.setLabelFor(workflowScriptName);
+            workflowScriptName.setId("analysis-workflow-script-name");
+            workflowScriptName.setPrefColumnCount(32);
+            workflowScriptName.setPromptText("analysis.py");
+            var filenameRow = new HBox(8, filenameLabel, workflowScriptName);
+            filenameRow.setAlignment(Pos.CENTER_LEFT);
+            panel.getChildren().set(1, filenameRow);
+        }
         panel.setMinWidth(390);
         panel.getStyleClass().add("analysis-pane");
         return panel;
@@ -258,8 +289,10 @@ final class AnalysisWindow {
     private void addExample(MenuButton menu, String title, String resource) {
         var item = CiUi.item(title);
         item.setOnAction(event -> {
-            if (canReplaceScript())
+            if (canReplaceScript()) {
                 loadScript(null, AnalysisAssets.text("examples/" + resource));
+                if (workflowMode) workflowScriptName.setText(resource);
+            }
         });
         menu.getItems().add(item);
     }
@@ -314,7 +347,6 @@ final class AnalysisWindow {
                 button("Input Preview…", "analysis-input-preview", () -> AnalysisDialogs.preview(stage, () -> capture(false))),
                 spacer);
         if (workflowMode) {
-            source.setDisable(true);
             selected.setVisible(false);
             selected.setManaged(false);
             batch.setVisible(false);
@@ -328,7 +360,7 @@ final class AnalysisWindow {
             CiUi.decorate(stop);
             stop.setDisable(false);
             stop.setOnAction(event -> stage.hide());
-            row.getChildren().removeIf(node -> "analysis-input-preview".equals(node.getId()));
+            row.getChildren().setAll(new Label("Measurements from images routed to this step"));
         }
         row.setAlignment(Pos.CENTER_LEFT);
         inputs.getStyleClass().add("analysis-source");
@@ -378,9 +410,9 @@ final class AnalysisWindow {
     private void updateSource() {
         int sequence = ++sourceSequence;
         if (source.getValue() == InputMode.CURRENT) {
-            var image = qupath.getImageData();
+            var image = workflowMode ? observedImage : qupath.getImageData();
             if (image == null) {
-                sourceInfo.setText("Open a QuPath image, or choose Measurement File.");
+                sourceInfo.setText(workflowMode ? "No example image available." : "Open a QuPath image, or choose Measurement File.");
                 return;
             }
             var hierarchy = image.getHierarchy();
@@ -389,7 +421,7 @@ final class AnalysisWindow {
                     : annotations.isSelected() ? hierarchy.getAnnotationObjects().size() : 0;
             long d = selected.isSelected() ? selection.stream().filter(object -> object.isDetection()).count()
                     : detections.isSelected() ? hierarchy.getDetectionObjects().size() : 0;
-            sourceInfo.setText(qupath.getDisplayedImageName(image)
+            sourceInfo.setText((workflowMode ? "Example image · " : "") + qupath.getDisplayedImageName(image)
                     + (annotations.isSelected() ? " · " + a + (a == 1 ? " annotation" : " annotations") : "")
                     + (detections.isSelected() ? " · " + d + (d == 1 ? " detection" : " detections") : ""));
         } else if (measurementFile == null) {
@@ -590,6 +622,7 @@ final class AnalysisWindow {
             if (Files.size(path) > 2 * 1024 * 1024)
                 throw new IOException("Scripts in the editor can be up to 2 MiB.");
             loadScript(saved, readUtf8Script(path));
+            if (workflowMode) workflowScriptName.setText(path.getFileName().toString());
             if (saved == null) {
                 savedText = null;
                 updateScriptName();
@@ -816,7 +849,7 @@ final class AnalysisWindow {
         }
         if (job != null)
             job.cancel();
-        output.clear();
+        if (output != null) output.clear();
         files.shutdown();
     }
 

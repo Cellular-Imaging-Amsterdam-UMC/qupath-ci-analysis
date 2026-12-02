@@ -87,7 +87,7 @@ final class DelimitedText {
             var value = values.get(i);
             if (value == null)
                 continue;
-            if (value.indexOf(separator) >= 0 || value.indexOf('"') >= 0 ||
+            if ((values.size() == 1 && value.isEmpty()) || value.indexOf(separator) >= 0 || value.indexOf('"') >= 0 ||
                     value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0) {
                 out.write('"');
                 out.write(value.replace("\"", "\"\""));

@@ -43,7 +43,7 @@ public final class SaveResults {
     public static JsonObject configure(QuPathGUI gui, Window owner, ImageData<BufferedImage> sample, JsonObject previous) {
         var settings = Selection.read(previous);
         var text = option("Console text", settings.text());
-        var tables = option("Tables (CSV / TSV)", settings.tables());
+        var tables = option("Tables (CSV)", settings.tables());
         var plots = option("Plots (PNG / SVG)", settings.plots());
         var images = option("Images (PNG)", settings.images());
         var pdf = option("Combined PDF report", settings.pdf());
@@ -54,7 +54,7 @@ public final class SaveResults {
         var pdfOptions = new javafx.scene.layout.FlowPane(12, 8, pdfText, pdfTables, pdfPlots, pdfImages);
         pdfOptions.disableProperty().bind(pdf.selectedProperty().not());
         var description = new Label("Choose the loose files and the content of the optional PDF report.");
-        var location = new Label("Project → workflow name → runs → date and time");
+        var location = new Label("Project → ci-workflows → workflow name → runs → date and time");
         description.setWrapText(true);
         location.setWrapText(true);
         description.setMaxWidth(420);
@@ -163,14 +163,16 @@ public final class SaveResults {
                 } else {
                     var folder = Files.createDirectories(base.resolve(type + "s"));
                     var prefix = String.format(Locale.ROOT, "%02d-", ++index);
-                    var path = copy(item.path(), folder, prefix);
+                    var path = item.kind() == AnalysisResults.Kind.TABLE
+                            ? saveTable(item.path(), folder, prefix, cancelled)
+                            : copy(item.path(), folder, prefix);
                     spec.addProperty("path", relative(root, path));
                     if (item.svg() != null) {
                         var svg = item.svgOnly() ? path : copy(item.svg(), folder, prefix);
                         spec.addProperty("svg", relative(root, svg));
                     }
                     if (item.scatter() != null) {
-                        var points = copy(item.scatter().path(), folder, prefix + "points-");
+                        var points = saveTable(item.scatter().path(), folder, prefix + "points-", cancelled);
                         spec.addProperty("scatter", relative(root, points));
                     }
                 }
@@ -228,6 +230,15 @@ public final class SaveResults {
             name = name.substring(0, 100) + (dot > 100 ? name.substring(dot) : "");
         }
         return Files.copy(source, folder.resolve(prefix + name));
+    }
+
+    private static Path saveTable(Path source, Path folder, String prefix, BooleanSupplier cancelled) throws IOException {
+        var filename = source.getFileName().toString();
+        var stem = filename.replaceFirst("(?i)\\.(csv|tsv)$", "");
+        if (stem.length() > 100) stem = stem.substring(0, 100);
+        var target = folder.resolve(prefix + stem + ".csv");
+        OutputPane.writeAtomically(target, path -> TablePreview.save(source, path, () -> check(cancelled)));
+        return target;
     }
 
     private static String relative(Path root, Path path) {

@@ -10,8 +10,6 @@ import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Dialog;
-import javafx.scene.control.MenuButton;
-import javafx.scene.control.MenuItem;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.SelectionMode;
 import javafx.scene.control.Tab;
@@ -19,10 +17,12 @@ import javafx.scene.control.TabPane;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
+import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -263,7 +263,10 @@ final class OutputPane extends VBox {
         private final Button copy = CiUi.button("Copy");
         private final Button navigate = CiUi.button("Show in Viewer");
         private final CheckBox interactive = new CheckBox("Interactive");
-        private final MenuButton svgMenu = CiUi.menu("SVG");
+        private final Button saveSvg = CiUi.button("Save SVG…");
+        private final Button copySvg = CiUi.button("Copy SVG");
+        private final Tooltip saveSvgHint = new Tooltip();
+        private final Tooltip copySvgHint = new Tooltip();
         private final TableView<List<String>> table = new TableView<>();
         private final ImageView imageView = new ImageView();
         private TablePreview preview;
@@ -281,14 +284,14 @@ final class OutputPane extends VBox {
             copy.setId(prefix + "-copy");
             navigate.setId(prefix + "-viewer");
             interactive.setId(prefix + "-interactive");
-            svgMenu.setId(prefix + "-svg");
-            svgMenu.setVisible(false);
-            svgMenu.managedProperty().bind(svgMenu.visibleProperty());
-            var saveSvg = CiUi.item("Save SVG…");
-            var copySvg = CiUi.item("Copy SVG");
+            saveSvg.setId(prefix + "-save-svg");
+            copySvg.setId(prefix + "-copy-svg");
+            saveSvg.setTooltip(saveSvgHint);
+            copySvg.setTooltip(copySvgHint);
+            saveSvg.managedProperty().bind(saveSvg.visibleProperty());
+            copySvg.managedProperty().bind(copySvg.visibleProperty());
             saveSvg.setOnAction(event -> saveVector(items.getValue()));
             copySvg.setOnAction(event -> copyVector(items.getValue()));
-            svgMenu.getItems().setAll(saveSvg, copySvg);
             interactive.setVisible(false);
             interactive.managedProperty().bind(interactive.visibleProperty());
             interactive.selectedProperty().addListener((value, before, after) -> showGraphic());
@@ -312,7 +315,7 @@ final class OutputPane extends VBox {
             body.setMinHeight(100);
             body.getStyleClass().add("analysis-output-body");
             VBox.setVgrow(body, Priority.ALWAYS);
-            var footer = new HBox(6, save, copy, svgMenu, navigate, interactive);
+            var footer = new FlowPane(6, 6, save, copy, saveSvg, copySvg, navigate, interactive);
             footer.setAlignment(Pos.CENTER_LEFT);
             tab = new Tab(label, new VBox(8, items, info, body, footer));
             items.valueProperty().addListener((value, before, after) -> load(after));
@@ -496,11 +499,19 @@ final class OutputPane extends VBox {
             var item = items.getValue();
             boolean vector = item != null && item.svgOnly() && item.error() == null;
             boolean available = preview != null || image != null || vector;
+            boolean plot = kind == AnalysisResults.Kind.PLOT;
             save.setDisable(!available);
             copy.setDisable(!available);
-            save.setText(vector ? "Save SVG…" : "Save…");
-            copy.setText(vector ? "Copy SVG" : "Copy");
-            svgMenu.setVisible(item != null && item.svg() != null && !vector && item.error() == null);
+            save.setText(vector ? "Save SVG…" : plot ? "Save PNG…" : "Save…");
+            copy.setText(vector ? "Copy SVG" : plot ? "Copy PNG" : "Copy");
+            saveSvg.setVisible(plot && !vector);
+            copySvg.setVisible(plot && !vector);
+            var svgAvailable = item != null && item.error() == null && (image != null || item.svg() != null);
+            saveSvg.setDisable(!svgAvailable);
+            copySvg.setDisable(!svgAvailable);
+            var svgDescription = item != null && item.svg() != null ? "Vector SVG" : "SVG with the original PNG embedded";
+            saveSvgHint.setText("Save as " + svgDescription);
+            copySvgHint.setText("Copy as " + svgDescription);
             boolean linked = item != null && (item.region() != null
                     || (item.idColumn() != null && item.source() != null && hasImage(item)));
             navigate.setVisible(linked);
@@ -535,17 +546,23 @@ final class OutputPane extends VBox {
         }
 
         private void saveVector(AnalysisResults.Item item) {
-            if (item != null && item.svg() != null)
-                save(resultFilename(item) + ".svg", "SVG image", "*.svg", target -> writeSvg(item, target));
+            if (item == null || (item.svg() == null && image == null))
+                return;
+            int width = image == null ? 0 : (int) image.getWidth();
+            int height = image == null ? 0 : (int) image.getHeight();
+            save(resultFilename(item) + ".svg", "SVG image", "*.svg",
+                    target -> Files.write(target, SvgPlot.export(item, width, height)));
         }
 
         private void copyVector(AnalysisResults.Item item) {
-            if (item == null || item.svg() == null)
+            if (item == null || (item.svg() == null && image == null))
                 return;
+            int width = image == null ? 0 : (int) image.getWidth();
+            int height = image == null ? 0 : (int) image.getHeight();
             int sequence = loadSequence;
             files.execute(() -> {
                 try {
-                    var bytes = SvgPlot.bytes(item.svg());
+                    var bytes = SvgPlot.export(item, width, height);
                     Platform.runLater(() -> {
                         if (sequence != loadSequence)
                             return;
@@ -588,10 +605,6 @@ final class OutputPane extends VBox {
                 showObject(item, item.source(), row.get(column));
             }
         }
-    }
-
-    static void writeSvg(AnalysisResults.Item item, Path target) throws IOException {
-        Files.copy(item.svg(), target, StandardCopyOption.REPLACE_EXISTING);
     }
 
     private record RowSelection(Path path, int index) {}

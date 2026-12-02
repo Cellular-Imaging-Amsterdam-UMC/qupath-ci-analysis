@@ -207,6 +207,7 @@ plt.plot([0, 1], [1, 0])
 plt.savefig(output / "plot.png")
 plt.savefig(output / "plot.svg")
 shutil.copyfile(output / "plot.png", output / "generated.png")
+shutil.copyfile(output / "plot.png", output / "png-only.png")
 shutil.copyfile(output / "plot.svg", output / "vector-only.svg")
 key = {"source": "detections", "object_id": hit["Object ID"], "mode": "fill", "color": "#ff0000", "label": "Positive"}
 r = {"x": 31, "y": 37, "width": 150, "height": 130, "z": 0, "t": 0}
@@ -216,6 +217,7 @@ parts = [
     {"kind":"plot", "path":"plot.png", "title":"Linked scatter", "scatter":
         {"path":"table.csv", "x_column":"Plot X", "y_column":"Plot Y", "source":"detections", "object_id_column":"Object ID"}},
     {"kind":"plot", "svg":"vector-only.svg", "title":"SVG only"},
+    {"kind":"plot", "path":"png-only.png", "title":"PNG only"},
     {"kind":"qupath_image", "title":"Overlay", "region":r, "overlays":[key]},
     {"kind":"qupath_image", "title":"Undecorated", "region":r, "overlays":[key], "scale_bar":False, "legend":False},
     {"kind":"qupath_image", "title":"Base", "region":r},
@@ -318,8 +320,8 @@ print("Four output types verified")
     onFx {
         control('analysis-plots-copy').fire()
         assert Clipboard.systemClipboard.hasImage()
-        assert control('analysis-plots-svg').visible
-        control('analysis-plots-svg').items.find { it.text == 'Copy SVG' }.fire()
+        assert control('analysis-plots-save-svg').visible
+        control('analysis-plots-copy-svg').fire()
     }
     def vectorResult = field(pane, 'results').items().find { it.title() == 'Linked scatter' }
     waitFor('SVG copied as vector and XML') {
@@ -327,18 +329,29 @@ print("Four output types verified")
         format && Clipboard.systemClipboard.hasContent(format) && Clipboard.systemClipboard.string?.contains('<svg')
     }
     onFx { assert Clipboard.systemClipboard.string == Files.readString(vectorResult.svg()) }
-    def vectorWriter = pane.class.getDeclaredMethod('writeSvg', vectorResult.class, Path.class)
-    assert vectorWriter.trySetAccessible()
+    def vectorExport = loader.loadClass('qupath.ext.cianalysis.SvgPlot')
+        .getDeclaredMethod('export', vectorResult.class, int.class, int.class)
+    assert vectorExport.trySetAccessible()
     def savedSvg = work.resolve('saved-plot.svg')
-    vectorWriter.invoke(null, vectorResult, savedSvg)
+    Files.write(savedSvg, (byte[]) vectorExport.invoke(null, vectorResult, 0, 0))
     assert Files.mismatch(savedSvg, vectorResult.svg()) == -1L
     onFx {
         def picker = control('analysis-plots-items')
-        assert picker.items*.title() == ['Linked scatter', 'SVG only']
-        picker.value = picker.items.last()
+        assert picker.items*.title() == ['Linked scatter', 'SVG only', 'PNG only']
+        picker.value = picker.items[1]
         assert control('analysis-plots-copy').text == 'Copy SVG'
         assert !control('analysis-plots-copy').disabled
+        picker.value = picker.items.last()
     }
+    waitFor('PNG-only plot loaded') { !control('analysis-plots-copy-svg').disabled }
+    onFx { control('analysis-plots-copy-svg').fire() }
+    def wrapped = waitFor('PNG-only plot copied as SVG') {
+        def contents = Clipboard.systemClipboard.string
+        contents?.contains('data:image/png;base64,') ? contents : null
+    }
+    def png = field(pane, 'results').items().find { it.title() == 'PNG only' }
+    def pngBase64 = Base64.encoder.encodeToString(Files.readAllBytes(png.path()))
+    assert wrapped.contains(pngBase64)
     show('Text')
     onFx {
         control('analysis-text-copy').fire()

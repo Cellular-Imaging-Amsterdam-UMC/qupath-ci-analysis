@@ -29,12 +29,17 @@ record TablePreview(List<String> columns, List<List<String>> rows, boolean moreR
     }
 
     static void save(Path source, Path target) throws IOException {
+        save(source, target, () -> {});
+    }
+
+    static void save(Path source, Path target, Runnable checkCancelled) throws IOException {
         try (var reader = new DelimitedText.Reader(source, DelimitedText.outputSeparator(source));
              var writer = DelimitedText.writer(target)) {
             var header = reader.header();
             char separator = DelimitedText.outputSeparator(target);
             DelimitedText.writeRow(writer, header, separator);
             for (List<String> row; (row = reader.next()) != null;) {
+                checkCancelled.run();
                 DelimitedText.requireWidth(header, row, reader.record);
                 DelimitedText.writeRow(writer, row, separator);
             }

@@ -10,14 +10,16 @@ metadata:
 Use [the version 1 script contract](references/contract.md) and the
 [measurement summary example](scripts/measurement-summary.py).
 
-1. Write a standalone Python 3.12 script. Put editable settings at the top.
+1. Write a standalone Python 3.12 script. Give it a descriptive filename such
+   as `channel-1-cell-counts.py` and put editable settings at the top.
 2. Read the first command-line argument as the path to the JSON request.
 3. Use the source keys and exact measurement names supplied by the user.
    Ask for the column name or units when required for the analysis.
 4. Handle missing values explicitly. Preserve the input object IDs in
    per-object outputs. A native overlay references objects from a live source.
-5. Emit plain text, CSV or TSV tables, PNG plots or images, and optional
-   QuPath image requests as described in the contract.
+5. Emit plain text, CSV tables, PNG images, and optional QuPath image requests
+   as described in the contract. Save each Matplotlib plot as PNG and SVG with
+   the same filename stem.
 6. Return the complete script. Point the user to **Extensions → CI Analysis →
    Open Analysis…**, **Import…** and **Run**. For an existing script, explain
    which top-level settings changed. The user can copy the **Text** traceback

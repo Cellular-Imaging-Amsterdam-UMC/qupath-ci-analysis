@@ -65,7 +65,8 @@ rendered PNG carries the annotations when saved or copied.
 
 A plot manifest item can also point to its numeric data for an interactive
 scatter view. The PNG supplies the regular preview and MCP preview. Use the
-**SVG** menu for vector saving and copying when the companion is available.
+**Save SVG…** and **Copy SVG** actions use the vector file when available.
+For a PNG-only plot, these actions embed the original PNG in an SVG file.
 
 ```json
 {
