@@ -5,10 +5,12 @@ the results beside the script. It is a QuPath 0.7 extension for **Text**,
 **Tables**, **Plots**, and **Images**, including source-image crops with
 annotation and detection overlays.
 
+OME-Zarr exports include `ci-timepoints.json` when explicit time coordinates are available. CI Workflow uses this file to restore irregular or regularly spaced acquisitions.
+
 ## Install
 
 Use QuPath 0.7.0 and enable the extension by copying
-`qupath-ci-analysis-0.5.4.jar` into your QuPath extensions directory. Keep one
+a `qupath-ci-analysis` release JAR into your QuPath extensions directory. Keep one
 CI Analysis JAR in that directory.
 Restart QuPath and choose **Extensions → CI Analysis → Open Analysis…**.
 

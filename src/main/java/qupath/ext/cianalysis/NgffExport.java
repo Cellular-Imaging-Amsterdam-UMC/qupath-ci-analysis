@@ -32,6 +32,13 @@ final class NgffExport {
         new OMEZarrWriter.Builder(server).tileSize(256)
                 .downsamples(levels.stream().mapToDouble(Double::doubleValue).toArray())
                 .onTileWritten(tile -> check(cancelled)).build(target.toString()).writeImage();
+        var calibration = server.getPixelCalibration();
+        if (server.nTimepoints() > 1 && calibration.nTimepoints() == server.nTimepoints()) {
+            var times = java.util.stream.IntStream.range(0, server.nTimepoints()).mapToDouble(calibration::getTimepoint).toArray();
+            if (java.util.Arrays.stream(times).allMatch(Double::isFinite))
+                Files.writeString(target.resolve("ci-timepoints.json"), JSON.toJson(
+                        Map.of("unit", calibration.getTimeUnit().name(), "timepoints", times)));
+        }
         check(cancelled);
     }
 
