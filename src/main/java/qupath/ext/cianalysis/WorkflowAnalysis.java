@@ -26,6 +26,12 @@ public final class WorkflowAnalysis {
     public static List<ProjectImageEntry<BufferedImage>> run(QuPathGUI gui, Project<BufferedImage> project,
              List<ProjectImageEntry<BufferedImage>> entries, JsonObject settings, Path directory,
              BooleanSupplier cancelled, BiConsumer<Double, String> progress) throws Exception {
+        return runWithResults(gui, project, entries, Map.of(), settings, directory, cancelled, progress);
+    }
+
+    public static List<ProjectImageEntry<BufferedImage>> runWithResults(QuPathGUI gui, Project<BufferedImage> project,
+             List<ProjectImageEntry<BufferedImage>> entries, Map<String, Path> archives, JsonObject settings, Path directory,
+             BooleanSupplier cancelled, BiConsumer<Double, String> progress) throws Exception {
         var script = AnalysisResults.string(settings, "script", "");
         if (script.isBlank() || script.getBytes(StandardCharsets.UTF_8).length > 512 * 1024)
             throw new IllegalArgumentException("Configure a Python or R script of up to 512 KiB in CI Analysis.");
@@ -44,7 +50,7 @@ public final class WorkflowAnalysis {
             } catch (InterruptedException ignored) {}
         });
         try {
-            if (entries.size() == 1) {
+            if (entries.size() == 1 && archives.isEmpty()) {
                 var entry = entries.getFirst();
                 var data = entry.readImageData();
                 try (var server = data.getServer()) {
@@ -52,12 +58,43 @@ public final class WorkflowAnalysis {
                             annotations, detections), directory, progress);
                 }
             } else {
-                var input = AnalysisInput.snapshot("Workflow · " + entries.size() + " images", (root, activeJob) ->
-                        aggregate(project, entries, annotations, detections, root, activeJob, progress));
+                var input = AnalysisInput.snapshot("Workflow tables", (root, activeJob) -> {
+                    var request = aggregate(project, entries, annotations, detections, root, activeJob, progress);
+                    var sources = request.getAsJsonObject("sources");
+                    copyResultTables(archives, root, activeJob, sources);
+                    if (sources.isEmpty()) throw new IOException("No object measurements or connected result tables are available.");
+                    return request;
+                });
                 save(job, interpreter, script, input, directory, progress);
             }
         } finally { monitor.interrupt(); }
         return entries;
+    }
+
+    private static void copyResultTables(Map<String, Path> archives, Path root, ScriptJob job, JsonObject sources)
+            throws IOException, InterruptedException {
+        var folder = root.resolve("input");
+        for (var entry : archives.entrySet()) {
+            job.checkCancelled();
+            if (!entry.getKey().matches("[A-Za-z0-9_-]+")) throw new IOException("Invalid result source step ID.");
+            try (var result = ArchivedResults.load(entry.getValue(), false).results()) {
+                for (var item : result.items()) {
+                    job.checkCancelled();
+                    if (item.kind() != AnalysisResults.Kind.TABLE || item.path() == null || item.error() != null) continue;
+                    var source = item.path();
+                    var schema = DelimitedText.inspect(source, DelimitedText.Separator.AUTO);
+                    var filename = source.getFileName().toString().replaceFirst("\\.[^.]+$", "");
+                    var name = entry.getKey().replace('-', '_') + "_" + filename.replaceAll("[^A-Za-z0-9_]", "_");
+                    var stem = name;
+                    for (int i = 2; sources.has(name); i++) name = stem + "_" + i;
+                    var target = folder.resolve(name + (schema.separator() == DelimitedText.Separator.TAB ? ".tsv" : ".csv"));
+                    Files.copy(source, target);
+                    var reference = AnalysisInput.sourceReference(target, root, schema.separator().character, "utf-8-sig");
+                    reference.add("columns", new Gson().toJsonTree(schema.columns()));
+                    sources.add(name, reference);
+                }
+            }
+        }
     }
 
     private static void save(ScriptJob job, ScriptLanguage.Runtime interpreter, String script, AnalysisInput input,
@@ -118,7 +155,6 @@ public final class WorkflowAnalysis {
             }
             sources.add(part.getKey(), reference);
         }
-        if (sources.isEmpty()) throw new IOException("No measurements match the selected object sources.");
         var request = new JsonObject();
         request.addProperty("version", 1);
         request.addProperty("input_label", "Workflow · " + entries.size() + " images");

@@ -73,6 +73,7 @@ final class AnalysisWindow {
     }
     private final QuPathGUI qupath;
     private final boolean workflowMode;
+    private final boolean workflowTables;
     private final StringProperty pythonSetting;
     private final StringProperty rSetting;
     private com.google.gson.JsonObject workflowResult;
@@ -140,6 +141,7 @@ final class AnalysisWindow {
                            com.google.gson.JsonObject workflowSettings) {
         this.qupath = qupath;
         workflowMode = workflowSettings != null;
+        workflowTables = workflowMode && workflowSettings.has("_resultInputs") && workflowSettings.get("_resultInputs").getAsBoolean();
         pythonSetting = workflowMode ? new javafx.beans.property.SimpleStringProperty(
                 AnalysisResults.string(workflowSettings, "python", PYTHON.get())) : PYTHON;
         rSetting = workflowMode ? new javafx.beans.property.SimpleStringProperty(
@@ -233,8 +235,8 @@ final class AnalysisWindow {
     }
 
     private void acceptWorkflow() {
-        if ((!annotations.isSelected() && !detections.isSelected()) || editor.getText().isBlank()) {
-            message("Choose an object source and enter a script.");
+        if ((!workflowTables && !annotations.isSelected() && !detections.isSelected()) || editor.getText().isBlank()) {
+            message(workflowTables ? "Enter a script for the connected result tables." : "Choose an object source and enter a script.");
             return;
         }
         var filename = workflowScriptName.getText().strip();

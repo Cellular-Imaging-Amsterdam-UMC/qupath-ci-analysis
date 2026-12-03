@@ -1,11 +1,15 @@
 # QuPath CI Analysis
 
+[QuPath CI catalog and documentation](https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/)
+
 CI Analysis runs Python and R scripts on QuPath measurements and shows
 the results beside the script. It is a QuPath 0.7 extension for **Text**,
 **Tables**, **Plots**, and **Images**, including source-image crops with
 annotation and detection overlays.
 
 OME-Zarr exports include `ci-timepoints.json` when explicit time coordinates are available. CI Workflow uses this file to restore irregular or regularly spaced acquisitions.
+
+CI Workflow can route **Results** into CI Analysis to use tables from an earlier step. With CI Workflow 0.1.11 or later, CI Confluence sends field and well coverage tables. The request identifies them under `sources` by the upstream step ID and table filename.
 
 ## Install
 

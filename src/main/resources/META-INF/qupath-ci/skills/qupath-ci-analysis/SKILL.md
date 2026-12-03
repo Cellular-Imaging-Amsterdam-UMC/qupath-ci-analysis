@@ -9,6 +9,8 @@ Call `get_context` for the active sources and exact column names. Use `read_scri
 
 In a workflow, `annotations` and `detections` select object sources and `script` contains the script source. A multi-image workflow request contains merged tables with `Project Image` and `Project Entry ID`. Read the request path from `sys.argv[1]` in Python or `commandArgs(trailingOnly = TRUE)[1]` in R. Resolve all measurement paths relative to that request. For a single-image overlay follow the contract returned by `get_context`.
 
+A Results connection from CI Confluence adds field and well confluence tables to the request. For example, a step named `confluence` supplies the source keys `confluence_confluence_fields` and `confluence_confluence_wells`. Keep the acquisition time and replicate columns when summarizing coverage. Image inputs are optional when there are connected result tables.
+
 Give each new script a descriptive filename ending in `.py` for Python or `.R` for R.
 For `write_script`, use that filename. For a workflow Analysis step, set `settings.scriptName` to it.
 For each plot, save PNG and SVG with the same stem, or declare the vector file with `svg` in `results.json`.
