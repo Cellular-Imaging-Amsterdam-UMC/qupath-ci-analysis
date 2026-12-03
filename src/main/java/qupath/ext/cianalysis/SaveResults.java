@@ -192,8 +192,8 @@ public final class SaveResults {
             var input = manifest.deepCopy();
             if (!input.has("base")) input.addProperty("base", root.toString());
             var request = temporary.path().resolve("report-request.json");
-            var job = new PythonJob();
-            var interpreter = PythonJob.interpreter(AnalysisWindow.preferredPython());
+            var job = new ScriptJob();
+            var interpreter = ScriptLanguage.PYTHON.runtime(AnalysisWindow.preferredExecutable(ScriptLanguage.PYTHON));
             var monitor = Thread.ofVirtual().start(() -> {
                 try {
                     while (!cancelled.getAsBoolean()) Thread.sleep(100);
@@ -216,7 +216,7 @@ public final class SaveResults {
                     }
                 });
             } catch (IOException e) {
-                throw new IOException("Loose files are saved. Could not create the PDF: " + PythonJob.describe(e), e);
+                throw new IOException("Loose files are saved. Could not create the PDF: " + ScriptJob.describe(e), e);
             } finally {
                 monitor.interrupt();
             }

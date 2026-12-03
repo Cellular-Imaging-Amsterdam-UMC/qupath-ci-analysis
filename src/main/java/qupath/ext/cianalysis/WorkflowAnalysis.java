@@ -28,11 +28,15 @@ public final class WorkflowAnalysis {
              BooleanSupplier cancelled, BiConsumer<Double, String> progress) throws Exception {
         var script = AnalysisResults.string(settings, "script", "");
         if (script.isBlank() || script.getBytes(StandardCharsets.UTF_8).length > 512 * 1024)
-            throw new IllegalArgumentException("Configure a Python script of up to 512 KiB in CI Analysis.");
-        boolean annotations = settings.get("annotations").getAsBoolean();
-        boolean detections = settings.get("detections").getAsBoolean();
-        var interpreter = PythonJob.interpreter(AnalysisResults.string(settings, "python", ""));
-        var job = new PythonJob();
+            throw new IllegalArgumentException("Configure a Python or R script of up to 512 KiB in CI Analysis.");
+        boolean annotations = settings.has("annotations") && settings.get("annotations").getAsBoolean();
+        boolean detections = settings.has("detections") && settings.get("detections").getAsBoolean();
+        var filename = AnalysisResults.string(settings, "scriptName", "analysis.py");
+        var language = ScriptLanguage.ofFilename(filename)
+                .orElseThrow(() -> new IllegalArgumentException("Use a .py or .R filename in CI Analysis."));
+        var interpreter = language.runtime(AnalysisResults.string(
+                settings, language.settingsKey(), AnalysisWindow.preferredExecutable(language)));
+        var job = new ScriptJob();
         var monitor = Thread.ofVirtual().start(() -> {
             try {
                 while (!cancelled.getAsBoolean()) Thread.sleep(100);
@@ -56,7 +60,7 @@ public final class WorkflowAnalysis {
         return entries;
     }
 
-    private static void save(PythonJob job, Path interpreter, String script, AnalysisInput input,
+    private static void save(ScriptJob job, ScriptLanguage.Runtime interpreter, String script, AnalysisInput input,
                              Path directory, BiConsumer<Double, String> progress) throws Exception {
         progress.accept(0.0, "Collecting measurements");
         try (var files = RunFiles.create()) {
@@ -73,7 +77,7 @@ public final class WorkflowAnalysis {
     }
 
     private static JsonObject aggregate(Project<BufferedImage> project, List<ProjectImageEntry<BufferedImage>> entries,
-            boolean annotations, boolean detections, Path root, PythonJob job,
+            boolean annotations, boolean detections, Path root, ScriptJob job,
             BiConsumer<Double, String> progress) throws IOException, InterruptedException {
         var parts = new LinkedHashMap<String, List<BatchAnalysis.TablePart>>();
         if (annotations) parts.put("annotations", new ArrayList<>());
@@ -121,7 +125,7 @@ public final class WorkflowAnalysis {
         request.addProperty("aggregate", true);
         request.addProperty("image_count", entries.size());
         request.add("sources", sources);
-        progress.accept(0.8, "Running Python once over the combined measurements");
+        progress.accept(0.8, "Running the script once over the combined measurements");
         return request;
     }
 

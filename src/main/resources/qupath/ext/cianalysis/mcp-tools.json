@@ -31,7 +31,7 @@
   },
   {
     "name": "list_scripts",
-    "description": "List Python scripts in the active QuPath project's pythonscripts directory.",
+    "description": "List Python and R scripts in the active QuPath project's pythonscripts directory.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -45,13 +45,13 @@
   },
   {
     "name": "read_script",
-    "description": "Read a project Python script and its revision.",
+    "description": "Read a project script and its revision.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
-          "description": "A .py filename from the active project's pythonscripts directory."
+          "description": "A .py or .R filename from the active project's pythonscripts directory."
         }
       },
       "required": [
@@ -66,17 +66,17 @@
   },
   {
     "name": "write_script",
-    "description": "Save a new or edited Python script in the active QuPath project.",
+    "description": "Save a new or edited Python or R script in the active QuPath project.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
-          "description": "A .py filename from the active project's pythonscripts directory."
+          "description": "A .py or .R filename from the active project's pythonscripts directory."
         },
         "source": {
           "type": "string",
-          "description": "The full Python script."
+          "description": "The full script in the language indicated by its filename."
         },
         "revision": {
           "type": "string",
@@ -96,7 +96,7 @@
   },
   {
     "name": "request_run",
-    "description": "Start a saved Python script immediately in the QuPath project while Local MCP is enabled. Supply either a saved script name or the request_id from write_script.",
+    "description": "Start a saved Python or R script immediately in the QuPath project while Local MCP is enabled. Supply either a saved script name or the request_id from write_script.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -106,7 +106,7 @@
         },
         "name": {
           "type": "string",
-          "description": "A .py filename from the active project's pythonscripts directory."
+          "description": "A .py or .R filename from the active project's pythonscripts directory."
         },
         "revision": {
           "type": "string",

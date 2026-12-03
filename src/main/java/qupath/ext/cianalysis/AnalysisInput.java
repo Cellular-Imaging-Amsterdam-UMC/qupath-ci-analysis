@@ -112,7 +112,7 @@ final class AnalysisInput implements AutoCloseable {
 
     @FunctionalInterface
     interface Snapshot {
-        JsonObject write(Path root, PythonJob job) throws IOException, InterruptedException;
+        JsonObject write(Path root, ScriptJob job) throws IOException, InterruptedException;
     }
 
     static AnalysisInput snapshot(String label, Snapshot snapshot) {
@@ -121,7 +121,7 @@ final class AnalysisInput implements AutoCloseable {
         return input;
     }
 
-    JsonObject write(Path root, PythonJob job) throws IOException, InterruptedException {
+    JsonObject write(Path root, ScriptJob job) throws IOException, InterruptedException {
         if (snapshot != null) return snapshot.write(root, job);
         var input = Files.createDirectory(root.resolve("input"));
         var sources = new JsonObject();

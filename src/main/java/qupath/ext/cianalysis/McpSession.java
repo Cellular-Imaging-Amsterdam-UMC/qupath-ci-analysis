@@ -31,7 +31,7 @@ final class McpSession implements AutoCloseable {
     private static final Gson GSON = new Gson();
     private static final int SCRIPT_BYTES = 512 * 1024;
     private static final int HISTORY_LIMIT = 32;
-    private static final Pattern SCRIPT_NAME = Pattern.compile("[\\p{L}\\p{N}_][\\p{L}\\p{N} _.()\\-]{0,119}\\.[pP][yY]");
+    private static final Pattern SCRIPT_NAME = Pattern.compile("[\\p{L}\\p{N}_][\\p{L}\\p{N} _.()\\-]{0,119}\\.(?:[pP][yY]|[rR])");
     private static final Pattern DEVICE_NAME = Pattern.compile("(?i)(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\\..*)?");
     private final AnalysisWindow window;
     private final Path directory;
@@ -66,10 +66,10 @@ final class McpSession implements AutoCloseable {
             log(tool + " · completed");
             return result;
         } catch (IOException error) {
-            log(tool + " · " + PythonJob.describe(error));
-            throw new IllegalStateException(PythonJob.describe(error), error);
+            log(tool + " · " + ScriptJob.describe(error));
+            throw new IllegalStateException(ScriptJob.describe(error), error);
         } catch (Exception error) {
-            log(tool + " · " + PythonJob.describe(error));
+            log(tool + " · " + ScriptJob.describe(error));
             throw error;
         }
     }
@@ -98,7 +98,7 @@ final class McpSession implements AutoCloseable {
             try {
                 return window.captureMcpInput(selection, false);
             } catch (IOException error) {
-                context.addProperty("input_status", PythonJob.describe(error));
+                context.addProperty("input_status", ScriptJob.describe(error));
                 return null;
             }
         });
@@ -188,7 +188,7 @@ final class McpSession implements AutoCloseable {
             throw new IllegalArgumentException("The script on disk changed. Read the current revision before running.");
         var selection = Inputs.parse(args);
         var running = new Status(id == null ? newId() : id, script.name(), "running", script.revision());
-        window.startMcpRun(script.source(), script.name(), selection, (state, results, messages) -> {
+        window.startMcpRun(script.source(), path(script.name()), selection, (state, results, messages) -> {
             if (!closed) {
                 var done = remember(new Status(running.request_id(), script.name(), state, script.revision()));
                 output = new Completed(done, results, messages);
@@ -272,7 +272,7 @@ final class McpSession implements AutoCloseable {
     private static String name(JsonObject args) {
         var name = required(args, "name");
         if (!validName(name))
-            throw new IllegalArgumentException("Use a simple .py filename in the project's pythonscripts folder.");
+            throw new IllegalArgumentException("Use a simple .py or .R filename in the project's pythonscripts folder.");
         return name;
     }
 
@@ -347,9 +347,10 @@ final class McpSession implements AutoCloseable {
     private record Completed(Status status, AnalysisResults results, String messages) {}
 
     private static final String CONTRACT = """
-            Use Python and the column names returned here verbatim. Read the JSON request path from sys.argv[1].
+            Use a .py file for Python or a .R file for R, and use the column names returned here verbatim.
+            Read the JSON request path from sys.argv[1] in Python or commandArgs(trailingOnly = TRUE)[1] in R.
             For each requested source, read its relative path from request["sources"] with its delimiter and encoding.
-            Resolve paths relative to the request's parent. Print text or write CSV/TSV and Matplotlib PNG into output/.
+            Resolve paths relative to the request's parent. Print text or write CSV/TSV and PNG plots into output/.
             output/results.json v1 supports kind table, plot, image (PNG), and qupath_image (QuPath-rendered crop).
             Save a same-stem SVG beside a plot's PNG or set the plot item's svg path to offer vector export.
             Use source and object_id_column on table items to link rows to an object. QuPath image overlays use

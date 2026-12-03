@@ -2,4 +2,4 @@ Use qupath-ci-analysis in {client}. Call get_context for my project and its colu
 
 Put editable parameters at the top and keep Object ID for links and overlays. Read the current revision before editing. Save the script, run it if requested, and inspect the results. Export plots as PNG and SVG.
 
-For manual import, use the CI Analysis skill and return the complete Python script.
+Use .py for Python or .R for R. For manual import, use the CI Analysis skill and return the complete script in the requested language.

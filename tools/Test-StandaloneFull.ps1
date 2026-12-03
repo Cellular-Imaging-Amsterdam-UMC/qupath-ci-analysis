@@ -45,6 +45,8 @@ if ($ProjectFile) {
 $env:QUPATH_BASE = $standalone
 $python = Join-Path $standalone 'PythonEnvs\qupathenv'
 $env:QUPATH_FULL_PYTHON = Join-Path $python 'python.exe'
+$rscript = Join-Path $standalone 'REnvs\qupath-r\bin\Rscript.exe'
+$env:QUPATH_FULL_RSCRIPT = if (Test-Path -LiteralPath $rscript -PathType Leaf) { $rscript } else { $null }
 $env:PATH = "$python;$python\Library\bin;$python\Scripts;$env:PATH"
 $userPath = Join-Path $standalone 'QuPathExtensions'
 $extensions = Join-Path $userPath 'extensions'

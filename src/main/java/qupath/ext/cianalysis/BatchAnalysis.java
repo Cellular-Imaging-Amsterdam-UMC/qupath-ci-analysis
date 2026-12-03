@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.Map;
 
 final class BatchAnalysis {
-    static AnalysisResults run(PythonJob job, Path interpreter, String script, Path project,
+    static AnalysisResults run(ScriptJob job, ScriptLanguage.Runtime runtime, String script, Path project,
                                List<ProjectImageEntry<BufferedImage>> images, boolean annotations, boolean detections)
             throws IOException, InterruptedException {
         var start = Instant.now();
@@ -43,7 +43,7 @@ final class BatchAnalysis {
                     var data = entry.readImageData();
                     try (var server = data.getServer()) {
                         var input = AnalysisInput.fromProjectEntry(project, entry, data, annotations, detections);
-                        var result = job.run(interpreter, script, input);
+                        var result = job.run(runtime, script, input);
                         var reference = input.image.reference();
                         children.add(new AnalysisResults(result.files(), null, List.of(), result.exitCode(),
                                 result.provenance(), List.of()));
@@ -58,14 +58,14 @@ final class BatchAnalysis {
                         }
                         if (result.exitCode() != 0) {
                             state = "Failed";
-                            detail = "Python exited with code " + result.exitCode();
+                            detail = runtime.language() + " exited with code " + result.exitCode();
                         }
                     }
                 } catch (InterruptedException error) {
                     throw error;
                 } catch (Exception error) {
                     state = "Failed";
-                    detail = PythonJob.describe(error);
+                    detail = ScriptJob.describe(error);
                 }
                 failed |= state.equals("Failed");
                 statuses.add(List.of(name, id, state, detail));
@@ -98,8 +98,8 @@ final class BatchAnalysis {
                     batchItems.add(new AnalysisResults.Item(AnalysisResults.Kind.TABLE, title, path, null, null, null, null));
                 } catch (IOException error) {
                     failed = true;
-                    job.append(title + " · " + PythonJob.describe(error) + "\n");
-                    batchItems.add(new AnalysisResults.Item(AnalysisResults.Kind.TABLE, title, null, null, null, null, PythonJob.describe(error)));
+                    job.append(title + " · " + ScriptJob.describe(error) + "\n");
+                    batchItems.add(new AnalysisResults.Item(AnalysisResults.Kind.TABLE, title, null, null, null, null, ScriptJob.describe(error)));
                 }
             }
             batchItems.addAll(items);
@@ -107,10 +107,10 @@ final class BatchAnalysis {
             request.addProperty("version", 1);
             request.addProperty("batch", true);
             request.add("images", inputs);
-            String runtime = children.isEmpty() ? "Unavailable" : children.getFirst().provenance().pythonVersion();
+            String version = children.isEmpty() ? "Unavailable" : children.getFirst().provenance().runtimeVersion();
             handedOff = true;
             return new AnalysisResults(files, null, List.copyOf(batchItems), failed ? 1 : 0,
-                    new AnalysisResults.Provenance(script, request, start, runtime), List.copyOf(children));
+                    new AnalysisResults.Provenance(script, request, start, runtime.language(), version), List.copyOf(children));
         } finally {
             if (!handedOff) {
                 children.forEach(AnalysisResults::close);
@@ -119,7 +119,7 @@ final class BatchAnalysis {
         }
     }
 
-    static void combine(PythonJob job, List<TablePart> parts, Path destination) throws IOException, InterruptedException {
+    static void combine(ScriptJob job, List<TablePart> parts, Path destination) throws IOException, InterruptedException {
         var union = new LinkedHashSet<String>();
         for (var part : parts) {
             try (var reader = new DelimitedText.Reader(part.path(), DelimitedText.outputSeparator(part.path()))) {

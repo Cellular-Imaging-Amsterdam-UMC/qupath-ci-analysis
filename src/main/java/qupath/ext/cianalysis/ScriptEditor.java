@@ -12,7 +12,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.regex.Pattern;
 
-final class PythonEditor extends CodeArea {
+final class ScriptEditor extends CodeArea {
     private static final Pattern PYTHON = Pattern.compile(
             "(?<comment>#[^\\n]*)"
                     + "|(?<string>\"\"\"[\\s\\S]*?\"\"\"|'''[\\s\\S]*?'''|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*')"
@@ -20,9 +20,15 @@ final class PythonEditor extends CodeArea {
                     + "False|finally|for|from|global|if|import|in|is|lambda|None|nonlocal|not|or|pass|raise|"
                     + "return|True|try|while|with|yield)\\b)"
                     + "|(?<number>\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b)");
+    private static final Pattern R = Pattern.compile(
+            "(?<comment>#[^\\n]*)"
+                    + "|(?<string>\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`[^`\\n]*`)"
+                    + "|(?<keyword>\\b(?:if|else|repeat|while|function|for|in|next|break|TRUE|FALSE|NULL|Inf|NaN|NA)\\b)"
+                    + "|(?<number>\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?L?\\b)");
     private final PauseTransition highlight = new PauseTransition(Duration.millis(100));
+    private ScriptLanguage language = ScriptLanguage.PYTHON;
 
-    PythonEditor() {
+    ScriptEditor() {
         getStyleClass().add("analysis-editor");
         setId("analysis-editor");
         setParagraphGraphicFactory(LineNumberFactory.get(this));
@@ -37,12 +43,19 @@ final class PythonEditor extends CodeArea {
                 var current = getParagraph(getCurrentParagraph()).getText();
                 var preceding = current.substring(0, Math.min(getCaretColumn(), current.length()));
                 var indent = preceding.substring(0, preceding.length() - preceding.stripLeading().length());
-                if (preceding.stripTrailing().endsWith(":"))
+                if (preceding.stripTrailing().endsWith(language == ScriptLanguage.R ? "{" : ":"))
                     indent += "    ";
                 replaceSelection("\n" + indent);
                 event.consume();
             }
         });
+    }
+
+    ScriptLanguage language() { return language; }
+
+    void setLanguage(ScriptLanguage language) {
+        this.language = language;
+        highlight();
     }
 
     void load(String source) {
@@ -62,7 +75,7 @@ final class PythonEditor extends CodeArea {
         var text = getText();
         if (text.isEmpty() || text.length() > 250_000)
             return;
-        var match = PYTHON.matcher(text);
+        var match = (language == ScriptLanguage.R ? R : PYTHON).matcher(text);
         var styles = new StyleSpansBuilder<Collection<String>>();
         int offset = 0;
         while (match.find()) {

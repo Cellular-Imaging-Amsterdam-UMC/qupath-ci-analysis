@@ -26,6 +26,7 @@ import qupath.lib.roi.ROIs
 def work = Path.of(System.getenv('CI_ANALYSIS_TEST_WORK'))
 def imagePath = Path.of(System.getenv('CI_ANALYSIS_TEST_IMAGE'))
 def userPath = Path.of(System.getenv('CI_ANALYSIS_TEST_USER_PATH'))
+def testR = System.getenv('QUPATH_FULL_RSCRIPT') != null
 PathPrefs.userPathProperty().set(userPath.toString())
 
 def onFx = { Closure action ->
@@ -103,7 +104,6 @@ try {
 
     onFx {
         gui.setProject(project)
-        gui.viewer.setImageData(data)
         gui.stage.show()
         action.fire()
     }
@@ -113,6 +113,56 @@ try {
     waitFor('automatic MCP startup on open') { Files.isRegularFile(descriptor) }
     def window = field(extension, 'window')
     def control = { String id -> stage.scene.lookup('#' + id) }
+    def selectProjectScript = { String filename ->
+        def menuButton = control('analysis-project-scripts')
+        menuButton.show()
+        def item = menuButton.items.find { it.text == filename }
+        assert item != null
+        item.fire()
+        menuButton.hide()
+    }
+    onFx {
+        assert control('analysis-editor').text.isBlank()
+        assert control('analysis-run').disabled && control('analysis-run-batch').disabled
+        selectProjectScript('example.py')
+        assert control('analysis-script-name').text == 'example.py'
+        stage.close()
+        action.fire()
+    }
+    stage = waitFor('Reopened Analysis window') { findStage('CI Analysis') }
+    onFx {
+        assert control('analysis-editor').text == "print('saved example')\n"
+        assert !control('analysis-run').disabled
+        stage.close()
+    }
+    Files.move(projectScript, scripts.resolve('different-script.py'))
+    onFx { action.fire() }
+    stage = waitFor('Analysis window after script was renamed') { findStage('CI Analysis') }
+    onFx {
+        assert control('analysis-editor').text.isBlank()
+        assert control('analysis-status').text.contains('example.py')
+        assert control('analysis-run').disabled && control('analysis-run-batch').disabled
+    }
+    Files.move(scripts.resolve('different-script.py'), projectScript)
+    def anotherFolder = Files.createDirectory(work.resolve('Another Project'))
+    def anotherProject = Projects.createProject(anotherFolder.toFile(), BufferedImage.class)
+    anotherProject.syncChanges()
+    def anotherScripts = Files.createDirectories(anotherFolder.resolve('pythonscripts'))
+    Files.writeString(anotherScripts.resolve('another.py'), "print('another project')\n")
+    onFx {
+        gui.setProject(anotherProject)
+        assert control('analysis-editor').text.isBlank()
+        assert control('analysis-run').disabled
+        selectProjectScript('another.py')
+        gui.viewer.setImageData(new ImageData(ImageServers.buildServer(imagePath.toUri())))
+        gui.viewer.setImageData(new ImageData(ImageServers.buildServer(imagePath.toUri())))
+        assert control('analysis-script-name').text == 'another.py'
+        gui.setProject(project)
+        gui.viewer.setImageData(data)
+        assert control('analysis-script-name').text == 'example.py'
+    }
+    window = field(extension, 'window')
+    println 'PASS: editor restores the project script across reopen and image changes and requires a choice if it is missing.'
     def edit = { String script -> control('analysis-editor').load(script) }
     def launch = { onFx { control('analysis-run').fire() } }
     def finished = {
@@ -127,8 +177,9 @@ try {
     onFx {
         assert stage.icons.first().pixelReader.getColor(5, 6).green > stage.icons.first().pixelReader.getColor(5, 6).red
         assert tabs().tabs*.text == ['Text', 'Tables', 'Plots', 'Images']
-        assert control('analysis-editor').text.contains('TOP_ROWS =')
         assert control('analysis-editor').paragraphGraphicFactory != null
+        control('analysis-examples').items.find { it.text == 'Measurement summary' }.fire()
+        assert control('analysis-editor').text.contains('TOP_ROWS =')
         control('analysis-annotations').selected = true
     }
     onFx { control('analysis-settings').fire() }
@@ -139,6 +190,14 @@ try {
         detail.startsWith('Checking Python') ? null : detail
     }
     assert pythonReport.startsWith('Python is ready.') : pythonReport
+    if (testR) {
+        onFx { settings.scene.root.lookupAll('.button').find { it.text == 'Test R' }.fire() }
+        def rReport = waitFor('bundled R import check') {
+            def detail = settings.scene.lookup('#analysis-rscript-status').text
+            detail.startsWith('Checking R') ? null : detail
+        }
+        assert rReport.startsWith('R is ready.') && rReport.contains('svglite:') : rReport
+    }
     onFx {
         assert settings.scene.lookup('#analysis-python-status').text.contains('matplotlib:')
         settings.scene.root.lookupAll('.button').find { it.text == 'Cancel' }.fire()
@@ -149,6 +208,7 @@ try {
         assert status() == 'Finished.' : log()
         assert log().contains('Annotations: 1 objects')
         assert log().contains('Detections: 2 objects')
+        assert tabs().selectionModel.selectedItem.text == 'Plots'
     }
     show('Images')
     waitFor('starter overlay images') { control('analysis-images-image')?.image != null }
@@ -156,11 +216,38 @@ try {
         assert control('analysis-images-items').items*.title() == ['Annotations overlay', 'Detections overlay']
     }
     println 'PASS: shipped starter produced results for both live sources in the installed GUI.'
+    def scriptLanguage = loader.loadClass('qupath.ext.cianalysis.ScriptLanguage')
+    for (def language : testR ? ['PYTHON', 'R'] : ['PYTHON']) {
+        onFx {
+            control('analysis-script-language').value = Enum.valueOf(scriptLanguage, language)
+            control('analysis-new').fire()
+            assert control('analysis-editor').text.contains('distribution.svg')
+            assert control('analysis-script-name').text == (language == 'R' ? 'analysis.R' : 'analysis.py')
+            control('analysis-annotations').selected = false
+            control('analysis-detections').selected = true
+        }
+        launch()
+        finished()
+        onFx {
+            assert status() == 'Finished.' : log()
+            assert log().contains('detections: 2 rows')
+            assert tabs().selectionModel.selectedItem.text == 'Plots'
+            def output = field(field(window, 'output'), 'results')
+            assert output.provenance().language().name() == language
+            assert output.provenance().runtimeVersion() != 'Unavailable'
+            assert output.items()*.kind()*.name() == ['TABLE', 'PLOT', 'IMAGE']
+            assert output.items().every { it.error() == null }
+            assert output.items()[0].idColumn() == 'Object ID'
+            assert output.items()[1].svg() != null
+        }
+    }
+    println 'PASS: New creates runnable language templates with the same four output types.'
 
     onFx {
-        assert control('analysis-examples').items*.text == ['Mean intensity by annotation', 'Counts by classification',
+        control('analysis-annotations').selected = true
+        assert control('analysis-examples').items*.text == ['Measurement summary', 'Mean intensity by annotation', 'Counts by classification',
                 'Two-channel scatter', 'Classification overlays']
-        control('analysis-examples').items.first().fire()
+        control('analysis-examples').items.find { it.text == 'Mean intensity by annotation' }.fire()
         assert control('analysis-editor').text.contains('MEASUREMENT_COLUMNS = ()')
         control('analysis-input-preview').fire()
     }
@@ -294,9 +381,11 @@ print("Four output types verified")
         table.selectionModel.select(row)
         control('analysis-tables-viewer').fire()
         assert gui.viewer.selectedObject == first
-        control('analysis-tables-copy').fire()
-        assert Clipboard.systemClipboard.string.contains('Célula α')
         assert !control('analysis-tables-save').disabled
+    }
+    waitFor('selected table row on the clipboard') {
+        control('analysis-tables-copy').fire()
+        Clipboard.systemClipboard.string?.contains('Célula α')
     }
     show('Plots')
     waitFor('interactive scatter with points') {
@@ -317,9 +406,11 @@ print("Four output types verified")
         control('analysis-plots-interactive').selected = false
     }
     waitFor('plot loaded') { control('analysis-plots-image')?.image }
-    onFx {
+    waitFor('PNG plot on the clipboard') {
         control('analysis-plots-copy').fire()
-        assert Clipboard.systemClipboard.hasImage()
+        Clipboard.systemClipboard.hasImage()
+    }
+    onFx {
         assert control('analysis-plots-save-svg').visible
         control('analysis-plots-copy-svg').fire()
     }
@@ -540,7 +631,7 @@ print("BOM measurement file passed")
         ai.scene.lookup('#analysis-ai-setup').fire()
         assert Clipboard.systemClipboard.string == command.text
         ai.scene.lookup('#analysis-ai-copy-prompt').fire()
-        assert Clipboard.systemClipboard.string == prompt
+        assert Clipboard.systemClipboard.string?.replace('\r\n', '\n') == prompt.replace('\r\n', '\n')
         ai.scene.lookup('#analysis-ai-claude').fire()
         assert ai.scene.lookup('#analysis-ai-prompt').text.contains('Claude Code')
         assert ai.scene.lookup('#analysis-ai-prompt').text.contains('Marker µm')
@@ -706,7 +797,7 @@ time.sleep(60)
         def liveContext = tool('get_context', [sources: ['annotations'], selected_only: false]).sources.annotations
         assert liveContext.columns.contains('Marker µm') && liveContext.rows == 1
         assert tool('list_scripts', [:]).scripts.contains('example.py')
-        assert tool('read_script', [name: '../example.py'], true).contains('simple .py filename')
+        assert tool('read_script', [name: '../example.py'], true).contains('simple .py or .R filename')
 
         def exampleSource = Files.readString(Path.of(System.getenv('CI_ANALYSIS_OUTPUT_EXAMPLE')))
         def draft = scripts.resolve('ci-analysis-output-test.py')
@@ -731,6 +822,8 @@ time.sleep(60)
         mcpResults.items.tail().each { expectPicture(mcpResults, it) }
         assert tool('get_status', [request_id: run.request_id]).status == 'finished'
         onFx {
+            assert control('analysis-script-name').text == 'ci-analysis-output-test.py'
+            assert tabs().selectionModel.selectedItem.text == 'Plots'
             assert mcpSettings.showing
             assert mcpSettings.modality == javafx.stage.Modality.NONE
             assert !stage.scene.root.disabled
@@ -784,6 +877,70 @@ time.sleep(60)
         assert combinedLines[1] != combinedLines[2]
         assert batchOutput.items().count { it.kind().toString() == 'IMAGE' } == 4
         println 'PASS: batch image picker, per-image status, combined table, and batch PNG rendering.'
+
+        if (testR) {
+            def rTemplate = loader.getResourceAsStream('qupath/ext/cianalysis/new-analysis.R').withCloseable {
+                new String(it.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+            }
+            def rSaved = tool('write_script', [name: 'analysis-test.R', source: rTemplate])
+            assert tool('list_scripts', [:]).scripts.contains('analysis-test.R')
+            assert tool('read_script', [name: 'analysis-test.R']).revision == rSaved.revision
+            def rRequest = tool('request_run', [request_id: rSaved.request_id, sources: ['detections'], selected_only: false])
+            finished()
+            def rResult = tool('get_results', [request_id: rRequest.request_id])
+            assert rResult.status == 'finished' && rResult.text.contains('Running R') : rResult.text
+            assert rResult.items*.kind == ['table', 'plot', 'image']
+            assert rResult.items[1].svg_available
+            rResult.items.tail().each { expectPicture(rResult, it) }
+
+            onFx {
+                // Discard the script text used by the earlier Python batch test.
+                def savedText = window.class.getDeclaredField('savedText')
+                assert savedText.trySetAccessible()
+                savedText.set(window, control('analysis-editor').text)
+                selectProjectScript('analysis-test.R')
+                assert control('analysis-script-language').value.name() == 'R'
+                control('analysis-run-batch').fire()
+            }
+            def rPicker = waitFor('R batch image picker') { findStage('Run on Selected Images') }
+            onFx {
+                def list = rPicker.scene.lookup('#analysis-batch-images')
+                list.targetItems.setAll(list.sourceItems.take(2))
+                rPicker.scene.lookup('#analysis-batch-confirm').fire()
+            }
+            finished()
+            onFx { assert status() == 'Finished.' : log() }
+            def rBatch = field(pane, 'results')
+            assert rBatch.children().size() == 2
+            assert rBatch.children().every { it.provenance().language().name() == 'R' }
+
+            def workflowOutput = Files.createDirectory(work.resolve('Workflow R results'))
+            def workflowConfig = new com.google.gson.JsonObject()
+            workflowConfig.addProperty('scriptName', 'analysis-test.R')
+            workflowConfig.addProperty('script', rTemplate)
+            workflowConfig.addProperty('annotations', true)
+            def workflowAnalysis = loader.loadClass('qupath.ext.cianalysis.WorkflowAnalysis')
+            workflowAnalysis.run(gui, project, project.imageList.take(2), workflowConfig, workflowOutput,
+                    { false } as java.util.function.BooleanSupplier,
+                    { percent, detail -> } as java.util.function.BiConsumer)
+            def workflowArchive = workflowOutput.resolve('analysis.zip')
+            new java.util.zip.ZipFile(workflowArchive.toFile()).withCloseable { archive ->
+                assert archive.getEntry('script.R') != null
+                def manifest = archive.getInputStream(archive.getEntry('run.json')).withReader('UTF-8') {
+                    new com.google.gson.Gson().fromJson(it, Map)
+                }
+                assert manifest.language == 'R' && manifest.runtime_version.startsWith('Rscript (R) version')
+                assert manifest.artifacts*.kind == ['table', 'plot']
+            }
+            def archived = loader.loadClass('qupath.ext.cianalysis.ArchivedResults')
+            def readArchive = archived.getDeclaredMethod('load', Path.class)
+            assert readArchive.trySetAccessible()
+            readArchive.invoke(null, workflowArchive).results().withCloseable { result ->
+                assert result.provenance().language().name() == 'R'
+                assert result.items().size() == 2
+            }
+            println 'PASS: R works in Local MCP, multi-image batch, and Workflow with archive reopening.'
+        }
 
         def realProjectFile = System.getenv('CI_ANALYSIS_SMOKE_PROJECT_COPY')
         if (realProjectFile) {

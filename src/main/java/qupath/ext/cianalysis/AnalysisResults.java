@@ -29,7 +29,7 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
         TABLE, PLOT, IMAGE
     }
 
-    record Provenance(String script, JsonObject request, Instant started, String pythonVersion) {}
+    record Provenance(String script, JsonObject request, Instant started, ScriptLanguage language, String runtimeVersion) {}
 
     record Scatter(Path path, String xColumn, String yColumn, String source, String idColumn) {}
 
@@ -48,7 +48,7 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
         }
     }
 
-    static AnalysisResults load(RunFiles run, AnalysisInput input, int exit, PythonJob job, Provenance provenance)
+    static AnalysisResults load(RunFiles run, AnalysisInput input, int exit, ScriptJob job, Provenance provenance)
             throws IOException, InterruptedException {
         var items = new ArrayList<Item>();
         var declared = new HashSet<Path>();
@@ -70,7 +70,7 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
                     loadDeclared(array(json, "items"), items, declared, output, renderFolder, input, job);
                 }
             } catch (IOException | RuntimeException error) {
-                job.append("Could not read results.json: " + PythonJob.describe(error) + System.lineSeparator());
+                job.append("Could not read results.json: " + ScriptJob.describe(error) + System.lineSeparator());
             }
         }
         try (var paths = Files.list(output)) {
@@ -97,7 +97,7 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
     }
 
     private static void loadDeclared(JsonArray definitions, List<Item> items, Set<Path> declared, Path output,
-                                     Path renderFolder, AnalysisInput input, PythonJob job) throws InterruptedException {
+                                     Path renderFolder, AnalysisInput input, ScriptJob job) throws InterruptedException {
         for (var definition : definitions) {
             job.checkCancelled();
             if (items.size() >= MAX_ITEMS)
@@ -149,12 +149,12 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
                                 string(plotSpec, "object_id_column", null));
                         result = new Item(kind, title, result.path(), source, idColumn, null, null, scatter, null, result.svg());
                     } catch (IOException | RuntimeException error) {
-                        job.append("Interactive scatter " + title + ": " + PythonJob.describe(error) + System.lineSeparator());
+                        job.append("Interactive scatter " + title + ": " + ScriptJob.describe(error) + System.lineSeparator());
                     }
                 }
                 items.add(result);
             } catch (IOException | RuntimeException error) {
-                var detail = PythonJob.describe(error);
+                var detail = ScriptJob.describe(error);
                 items.add(new Item(kind == null ? Kind.IMAGE : kind, title, null, null, null, null, detail));
                 job.append("Could not open " + title + ": " + detail + System.lineSeparator());
             }
@@ -162,7 +162,7 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
     }
 
     private static Item fileItem(Kind kind, String title, Path path, String source, String idColumn,
-                                 Path output, String svgName, PythonJob job) {
+                                 Path output, String svgName, ScriptJob job) {
         try {
             if (kind == Kind.PLOT && SvgPlot.isSvg(path)) {
                 SvgPlot.validate(path);
@@ -171,7 +171,7 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
                     try {
                         validatePng(png);
                     } catch (IOException error) {
-                        job.append("PNG preview for " + title + ": " + PythonJob.describe(error) + System.lineSeparator());
+                        job.append("PNG preview for " + title + ": " + ScriptJob.describe(error) + System.lineSeparator());
                         png = null;
                     }
                 }
@@ -189,13 +189,13 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
                         SvgPlot.validate(svg);
                     }
                 } catch (IOException | RuntimeException error) {
-                    job.append("SVG for " + title + ": " + PythonJob.describe(error) + System.lineSeparator());
+                    job.append("SVG for " + title + ": " + ScriptJob.describe(error) + System.lineSeparator());
                     svg = null;
                 }
             }
             return new Item(kind, title, path, source, idColumn, null, null, null, null, svg);
         } catch (IOException | RuntimeException error) {
-            return new Item(kind, title, null, null, null, null, PythonJob.describe(error));
+            return new Item(kind, title, null, null, null, null, ScriptJob.describe(error));
         }
     }
 

@@ -25,7 +25,8 @@ final class RunArchive {
     static void write(Path target, AnalysisResults run, Selection selection, String log, boolean scriptOutput,
                       Path capturedText) throws IOException {
         try (var zip = new ZipOutputStream(Files.newOutputStream(target), StandardCharsets.UTF_8)) {
-            text(zip, "script.py", run.provenance().script());
+            var provenance = run.provenance();
+            text(zip, provenance.language().archiveScript(), provenance.script());
             text(zip, "request.json", GSON.toJson(run.provenance().request()));
             if (selection.text())
                 text(zip, "text.txt", log);
@@ -36,7 +37,10 @@ final class RunArchive {
                 if (scriptOutput) file(zip, "script-text.txt", capturedText);
             }
             manifest.addProperty("started_at", run.provenance().started().toString());
-            manifest.addProperty("python_version", run.provenance().pythonVersion());
+            manifest.addProperty("language", provenance.language().name());
+            manifest.addProperty("runtime_version", provenance.runtimeVersion());
+            if (provenance.language() == ScriptLanguage.PYTHON)
+                manifest.addProperty("python_version", provenance.runtimeVersion());
             manifest.addProperty("exit_code", run.exitCode());
             manifest.addProperty("measurement_snapshots", selection.measurements());
             manifest.addProperty("has_results", selection.text() && scriptOutput

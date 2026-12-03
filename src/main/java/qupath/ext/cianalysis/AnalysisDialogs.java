@@ -19,7 +19,6 @@ import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 
 import java.io.IOException;
-import java.nio.file.Path;
 
 final class AnalysisDialogs {
     @FunctionalInterface
@@ -88,7 +87,7 @@ final class AnalysisDialogs {
                     }
                     description = overview.toString();
                 } catch (IOException | RuntimeException error) {
-                    description = PythonJob.describe(error);
+                    description = ScriptJob.describe(error);
                 }
                 String value = description;
                 Platform.runLater(() -> {
@@ -97,7 +96,7 @@ final class AnalysisDialogs {
                 });
             });
         } catch (IOException | RuntimeException error) {
-            text.setText(PythonJob.describe(error));
+            text.setText(ScriptJob.describe(error));
         }
         dialog.show();
     }
@@ -107,48 +106,67 @@ final class AnalysisDialogs {
         AnalysisInput capture() throws IOException;
     }
 
-    static void settings(Stage owner, StringProperty preference) {
+    static void settings(Stage owner, StringProperty python, StringProperty rscript) {
         var dialog = dialog(owner, "CI Analysis Settings");
         var apply = new ButtonType("Save Settings", ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().addAll(apply, ButtonType.CANCEL);
-        var python = new TextField(preference.get());
-        python.setPromptText("Use the Standalone Full interpreter");
-        python.setId("analysis-python-path");
+        var pythonControls = runtimeControls(dialog, ScriptLanguage.PYTHON, python);
+        var rControls = runtimeControls(dialog, ScriptLanguage.R, rscript);
+        dialog.getDialogPane().lookupButton(apply).addEventFilter(ActionEvent.ACTION, event -> {
+            if (!pythonControls.validatePath() || !rControls.validatePath()) {
+                event.consume();
+                return;
+            }
+            python.set(pythonControls.path());
+            rscript.set(rControls.path());
+        });
+        dialog.setOnHidden(event -> {
+            pythonControls.stop();
+            rControls.stop();
+        });
+        dialog.getDialogPane().setContent(new VBox(14, pythonControls.panel(), new javafx.scene.control.Separator(), rControls.panel()));
+        dialog.show();
+    }
+
+    private static RuntimeControls runtimeControls(Dialog<ButtonType> dialog, ScriptLanguage language, StringProperty preference) {
+        var executable = new TextField(preference.get());
+        executable.setPromptText("Use the Standalone Full runtime");
+        executable.setId("analysis-" + language.settingsKey() + "-path");
         var browse = CiUi.button("Browse…");
         browse.setOnAction(event -> {
             var chooser = new FileChooser();
-            chooser.setTitle("Choose a Python Executable");
+            chooser.setTitle("Choose a " + language.executableLabel() + " Executable");
             var selection = chooser.showOpenDialog(dialog.getDialogPane().getScene().getWindow());
             if (selection != null)
-                python.setText(selection.getAbsolutePath());
+                executable.setText(selection.getAbsolutePath());
         });
-        HBox.setHgrow(python, Priority.ALWAYS);
-        var row = new HBox(8, python, browse);
+        HBox.setHgrow(executable, Priority.ALWAYS);
+        var row = new HBox(8, executable, browse);
         row.setAlignment(Pos.CENTER_LEFT);
-        var test = CiUi.button("Test Python");
-        var info = new Label("Leave the path empty to use the interpreter supplied by the Standalone Full launcher.");
+        var test = CiUi.button("Test " + language);
+        var info = new Label("Leave the path empty to use the Standalone Full runtime.");
         info.setWrapText(true);
-        info.setId("analysis-python-status");
-        var runningTest = new java.util.concurrent.atomic.AtomicReference<PythonJob>();
+        info.setId("analysis-" + language.settingsKey() + "-status");
+        var runningTest = new java.util.concurrent.atomic.AtomicReference<ScriptJob>();
         test.setOnAction(event -> {
-            Path executable;
+            ScriptLanguage.Runtime runtime;
             try {
-                executable = PythonJob.interpreter(python.getText().strip());
+                runtime = language.runtime(executable.getText().strip());
             } catch (IOException error) {
-                info.setText(PythonJob.describe(error));
+                info.setText(ScriptJob.describe(error));
                 return;
             }
-            var job = new PythonJob();
+            var job = new ScriptJob();
             runningTest.set(job);
             test.setDisable(true);
-            info.setText("Checking Python, NumPy, pandas, and Matplotlib…");
-            Thread.ofVirtual().name("ci-analysis-test-python").start(() -> {
+            info.setText("Checking " + language + " and its libraries…");
+            Thread.ofVirtual().name("ci-analysis-test-runtime").start(() -> {
                 String detail;
                 try {
-                    int exit = job.test(executable);
-                    detail = (exit == 0 ? "Python is ready.\n" : "Python test failed.\n") + job.updatedLog();
+                    int exit = job.test(runtime);
+                    detail = (exit == 0 ? language + " is ready.\n" : language + " test failed.\n") + job.logText();
                 } catch (IOException | InterruptedException | RuntimeException error) {
-                    detail = PythonJob.describe(error);
+                    detail = ScriptJob.describe(error);
                 }
                 String message = detail;
                 Platform.runLater(() -> {
@@ -160,25 +178,31 @@ final class AnalysisDialogs {
                 runningTest.compareAndSet(job, null);
             });
         });
-        dialog.getDialogPane().lookupButton(apply).addEventFilter(ActionEvent.ACTION, event -> {
-            if (!python.getText().isBlank()) {
-                try {
-                    PythonJob.interpreter(python.getText().strip());
-                } catch (IOException error) {
-                    event.consume();
-                    info.setText(PythonJob.describe(error));
-                    return;
-                }
+        return new RuntimeControls(language, executable, info, runningTest,
+                new VBox(7, new Label(language.executableLabel() + " executable"), row, test, info));
+    }
+
+    private record RuntimeControls(ScriptLanguage language, TextField executable, Label info,
+                                   java.util.concurrent.atomic.AtomicReference<ScriptJob> runningTest, VBox panel) {
+        String path() { return executable.getText().strip(); }
+
+        boolean validatePath() {
+            if (path().isEmpty())
+                return true;
+            try {
+                language.runtime(path());
+                return true;
+            } catch (IOException error) {
+                info.setText(ScriptJob.describe(error));
+                return false;
             }
-            preference.set(python.getText().strip());
-        });
-        dialog.setOnHidden(event -> {
+        }
+
+        void stop() {
             var job = runningTest.getAndSet(null);
             if (job != null)
                 job.cancel();
-        });
-        dialog.getDialogPane().setContent(new VBox(10, new Label("Python executable"), row, test, info));
-        dialog.show();
+        }
     }
 
     private static Dialog<ButtonType> dialog(Stage owner, String title) {

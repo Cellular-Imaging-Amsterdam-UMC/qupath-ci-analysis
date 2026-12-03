@@ -78,7 +78,7 @@ final class ScriptResultsDialog {
                 });
             } catch (Exception error) {
                 Platform.runLater(() -> {
-                    if (stage.isShowing()) status.setText("Could not open the script results: " + PythonJob.describe(error));
+                    if (stage.isShowing()) status.setText("Could not open the script results: " + ScriptJob.describe(error));
                 });
             }
         });

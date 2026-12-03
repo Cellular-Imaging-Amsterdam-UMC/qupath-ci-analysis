@@ -56,20 +56,29 @@ import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.prefs.Preferences;
 import java.util.concurrent.Executors;
 
 final class AnalysisWindow {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT);
     private static final String STARTER = AnalysisAssets.text("measurement-summary.py");
+    private static final String PYTHON_TEMPLATE = AnalysisAssets.text("new-analysis.py");
+    private static final String R_TEMPLATE = AnalysisAssets.text("new-analysis.R");
     private static final StringProperty PYTHON = PathPrefs.createPersistentPreference("ciAnalysisPythonExecutable", "");
+    private static final StringProperty RSCRIPT = PathPrefs.createPersistentPreference("ciAnalysisRscriptExecutable", "");
 
-    static String preferredPython() { return PYTHON.get(); }
+    static String preferredExecutable(ScriptLanguage language) {
+        return (language == ScriptLanguage.R ? RSCRIPT : PYTHON).get();
+    }
     private final QuPathGUI qupath;
     private final boolean workflowMode;
     private final StringProperty pythonSetting;
+    private final StringProperty rSetting;
     private com.google.gson.JsonObject workflowResult;
     private final Stage stage = new Stage();
-    private final PythonEditor editor = new PythonEditor();
+    private final ScriptEditor editor = new ScriptEditor();
+    private final ComboBox<ScriptLanguage> scriptLanguage = new ComboBox<>();
     private final Label scriptName = new Label();
     private final TextField workflowScriptName = new TextField();
     private final Label status = new Label();
@@ -98,7 +107,13 @@ final class AnalysisWindow {
         if (this.mode == RunMode.BATCH && this.job != null)
             this.job.cancel();
         refreshMcp();
-        updateScriptName();
+        if (hasDraft()) {
+            updateScriptName();
+            if (!editorMatchesProject())
+                message("The draft belongs to another project. Open a script from this project or save the draft here.");
+        } else {
+            restoreProjectScript();
+        }
     };
     private final PathObjectHierarchyListener hierarchyListener = event -> scheduleCounts();
     private final PathObjectSelectionListener selectionListener = (object, previous, all) -> scheduleCounts();
@@ -106,13 +121,16 @@ final class AnalysisWindow {
     private ImageData<BufferedImage> observedImage;
     private String savedText;
     private Path script;
+    private Path editorProject;
+    private String draftName;
     private Path measurementFile;
     private int sourceSequence;
-    private PythonJob job;
+    private ScriptJob job;
     private McpSession mcp;
     private AiHelpDialog aiHelp;
     private RunMode mode;
     private boolean closed;
+    private boolean loadingLanguage;
 
     AnalysisWindow(QuPathGUI qupath, Runnable onClosed) {
         this(qupath, onClosed, qupath.getStage(), null, null);
@@ -124,6 +142,8 @@ final class AnalysisWindow {
         workflowMode = workflowSettings != null;
         pythonSetting = workflowMode ? new javafx.beans.property.SimpleStringProperty(
                 AnalysisResults.string(workflowSettings, "python", PYTHON.get())) : PYTHON;
+        rSetting = workflowMode ? new javafx.beans.property.SimpleStringProperty(
+                AnalysisResults.string(workflowSettings, "rscript", RSCRIPT.get())) : RSCRIPT;
         output = workflowMode ? null : new OutputPane(stage, qupath, files, this::message);
         stage.initOwner(owner);
         stage.setTitle(CIAnalysisExtension.NAME + (workflowMode ? " · Workflow settings" : ""));
@@ -141,7 +161,7 @@ final class AnalysisWindow {
         var header = new HBox(9, CIAnalysisExtension.Icon.view(30), title, spacer,
                 mcpButton,
                 button("AI Help", "analysis-ai", this::showAiHelp),
-                button("Settings", "analysis-settings", () -> AnalysisDialogs.settings(stage, pythonSetting)));
+                button("Settings", "analysis-settings", () -> AnalysisDialogs.settings(stage, pythonSetting, rSetting)));
         if (!workflowMode) header.getChildren().add(3,
                 button("Export…", "analysis-export", () -> ProjectExport.show(qupath, stage)));
         header.getStyleClass().add("analysis-header");
@@ -191,16 +211,18 @@ final class AnalysisWindow {
         if (workflowMode) {
             annotations.setSelected(workflowSettings.has("annotations") && workflowSettings.get("annotations").getAsBoolean());
             detections.setSelected(!workflowSettings.has("detections") || workflowSettings.get("detections").getAsBoolean());
-            loadScript(null, AnalysisResults.string(workflowSettings, "script", STARTER));
-            workflowScriptName.setText(AnalysisResults.string(workflowSettings, "scriptName",
-                    workflowSettings.has("script") ? "analysis.py" : "measurement-summary.py"));
+            var filename = AnalysisResults.string(workflowSettings, "scriptName",
+                    workflowSettings.has("script") ? "analysis.py" : "measurement-summary.py");
+            workflowScriptName.setText(filename);
+            var template = ScriptLanguage.ofFilename(filename).orElse(ScriptLanguage.PYTHON) == ScriptLanguage.R
+                    ? R_TEMPLATE : STARTER;
+            loadScript(null, filename, AnalysisResults.string(workflowSettings, "script", template));
             message("One script runs over measurements from all images routed to this step.");
-        } else loadScript(null, STARTER);
+        } else restoreProjectScript();
         editor.textProperty().addListener((value, before, after) -> updateScriptName());
 
         pollLog = new Timeline(new KeyFrame(Duration.millis(200), event -> flushLog()));
         pollLog.setCycleCount(Timeline.INDEFINITE);
-        if (!workflowMode) message("Ready");
     }
 
     static com.google.gson.JsonObject workflow(QuPathGUI gui, javafx.stage.Window owner, ImageData<BufferedImage> sample,
@@ -212,12 +234,13 @@ final class AnalysisWindow {
 
     private void acceptWorkflow() {
         if ((!annotations.isSelected() && !detections.isSelected()) || editor.getText().isBlank()) {
-            message("Choose an object source and enter a Python script.");
+            message("Choose an object source and enter a script.");
             return;
         }
         var filename = workflowScriptName.getText().strip();
-        if (!filename.matches("(?i)[\\p{L}\\p{N}_-][\\p{L}\\p{N} _.-]{0,76}\\.py")) {
-            message("Enter a Python filename ending in .py, without a folder.");
+        if (!filename.matches("(?i)[\\p{L}\\p{N}_-][\\p{L}\\p{N} _.-]{0,76}\\.(?:py|r)")
+                || ScriptLanguage.ofFilename(filename).orElse(null) != editor.language()) {
+            message("Enter a filename ending in " + editor.language().suffix() + ", without a folder.");
             workflowScriptName.requestFocus();
             return;
         }
@@ -225,6 +248,7 @@ final class AnalysisWindow {
         settings.addProperty("annotations", annotations.isSelected());
         settings.addProperty("detections", detections.isSelected());
         settings.addProperty("python", pythonSetting.get());
+        settings.addProperty("rscript", rSetting.get());
         settings.addProperty("script", editor.getText());
         settings.addProperty("scriptName", filename);
         workflowResult = settings;
@@ -246,16 +270,22 @@ final class AnalysisWindow {
         scriptName.getStyleClass().add("analysis-muted");
         scripts.setId("analysis-project-scripts");
         scripts.setOnShowing(event -> listScripts());
+        scriptLanguage.setId("analysis-script-language");
+        scriptLanguage.getItems().setAll(ScriptLanguage.values());
+        scriptLanguage.setValue(ScriptLanguage.PYTHON);
+        scriptLanguage.valueProperty().addListener((value, before, after) -> {
+            if (!loadingLanguage && after != null)
+                chooseLanguage(after);
+        });
+        var languageLabel = new Label("Language");
+        languageLabel.setLabelFor(scriptLanguage);
+        var languageChoice = new HBox(6, languageLabel, scriptLanguage);
+        languageChoice.setAlignment(Pos.CENTER_LEFT);
         var tools = new FlowPane(6, 6, scripts, examples(),
-                button("New", "analysis-new", () -> {
-                    if (canReplaceScript()) {
-                        loadScript(null, STARTER);
-                        if (workflowMode) workflowScriptName.setText("measurement-summary.py");
-                    }
-                }),
+                button("New", "analysis-new", () -> { if (canReplaceScript()) newScript(editor.language()); }),
                 button("Import…", "analysis-import", this::importScript),
                 button("Save", "analysis-script-save", () -> saveScript(false)),
-                button("Save As…", "analysis-script-save-as", () -> saveScript(true)));
+                button("Save As…", "analysis-script-save-as", () -> saveScript(true)), languageChoice);
         if (workflowMode) tools.getChildren().removeIf(node -> "analysis-script-save".equals(node.getId())
                 || "analysis-script-save-as".equals(node.getId()));
         var code = new VirtualizedScrollPane<>(editor);
@@ -276,9 +306,43 @@ final class AnalysisWindow {
         return panel;
     }
 
+    private void chooseLanguage(ScriptLanguage language) {
+        if (!editor.getText().isBlank()) {
+            setLanguage(editor.language());
+            if (canReplaceScript())
+                newScript(language);
+            return;
+        }
+        setLanguage(language);
+        if (workflowMode) {
+            var name = workflowScriptName.getText().replaceFirst("(?i)\\.(py|r)$", "");
+            workflowScriptName.setText((name.isBlank() ? "analysis" : name) + language.suffix());
+        }
+        updateScriptName();
+    }
+
+    private void setLanguage(ScriptLanguage language) {
+        editor.setLanguage(language);
+        loadingLanguage = true;
+        try {
+            scriptLanguage.setValue(language);
+        } finally {
+            loadingLanguage = false;
+        }
+    }
+
+    private void newScript(ScriptLanguage language) {
+        var filename = "analysis" + language.suffix();
+        loadScript(null, filename, language == ScriptLanguage.R ? R_TEMPLATE : PYTHON_TEMPLATE);
+        if (workflowMode)
+            workflowScriptName.setText(filename);
+        message("New " + language + " script. Review the template and its measurements before running.");
+    }
+
     private MenuButton examples() {
         var menu = CiUi.menu("Start from Example");
         menu.setId("analysis-examples");
+        addExample(menu, "Measurement summary", "measurement-summary.py", STARTER);
         addExample(menu, "Mean intensity by annotation", "annotation-intensity.py");
         addExample(menu, "Counts by classification", "counts-by-class.py");
         addExample(menu, "Two-channel scatter", "channel-scatter.py");
@@ -287,10 +351,14 @@ final class AnalysisWindow {
     }
 
     private void addExample(MenuButton menu, String title, String resource) {
+        addExample(menu, title, resource, AnalysisAssets.text("examples/" + resource));
+    }
+
+    private void addExample(MenuButton menu, String title, String resource, String content) {
         var item = CiUi.item(title);
         item.setOnAction(event -> {
             if (canReplaceScript()) {
-                loadScript(null, AnalysisAssets.text("examples/" + resource));
+                loadScript(null, resource, content);
                 if (workflowMode) workflowScriptName.setText(resource);
             }
         });
@@ -439,7 +507,7 @@ final class AnalysisWindow {
                             + String.join(", ", columns.subList(0, Math.min(5, columns.size())))
                             + (columns.size() > 5 ? ", …" : "");
                 } catch (IOException | RuntimeException error) {
-                    detail = PythonJob.describe(error);
+                    detail = ScriptJob.describe(error);
                 }
                 String label = detail;
                 Platform.runLater(() -> {
@@ -461,18 +529,19 @@ final class AnalysisWindow {
 
     private void start() {
         try {
-            startScript(editor.getText(), scriptLabel(), null, (state, results, messages) -> {});
+            requireEditorProject();
+            startScript(editor.getText(), scriptLabel(), editor.language(), null, (state, results, messages) -> {});
         } catch (IOException | RuntimeException error) {
-            message(PythonJob.describe(error));
+            message(ScriptJob.describe(error));
         }
     }
 
-    private void startScript(String code, String name, McpSession.Inputs selection, RunCompletion completion) throws IOException {
+    private void startScript(String code, String name, ScriptLanguage language, McpSession.Inputs selection, RunCompletion completion) throws IOException {
         requireReady(code);
-        var python = pythonInterpreter();
+        var runtime = runtime(language);
         var input = selection == null ? capture(true) : captureMcpInput(selection, true);
         launch(name + " · " + input.label, selection == null ? RunMode.SINGLE : RunMode.MCP,
-                current -> current.run(python, code, input), completion);
+                current -> current.run(runtime, code, input), completion);
     }
 
     private void chooseBatch() {
@@ -486,40 +555,53 @@ final class AnalysisWindow {
                     try {
                         if (project != qupath.getProject())
                             throw new IOException("The active project changed. Choose its images again.");
+                        requireEditorProject();
                         var code = editor.getText();
                         requireReady(code);
-                        var python = pythonInterpreter();
+                        var runtime = runtime(editor.language());
                         launch(scriptLabel() + " · " + images.size() + " project images", RunMode.BATCH,
-                                current -> BatchAnalysis.run(current, python, code, project.getPath(),
+                                current -> BatchAnalysis.run(current, runtime, code, project.getPath(),
                                         images, useAnnotations, useDetections),
                                 (state, results, messages) -> {});
                     } catch (IOException | RuntimeException error) {
-                        message(PythonJob.describe(error));
+                        message(ScriptJob.describe(error));
                     }
                 });
     }
 
     private void requireReady(String code) throws IOException {
         if (job != null)
-            throw new IOException("A Python script is already running.");
+            throw new IOException("A script is already running.");
         if (code.isBlank())
             throw new IOException("The script is empty.");
     }
 
+    private void requireEditorProject() throws IOException {
+        if (!editorMatchesProject())
+            throw new IOException("Open or save a script for the current project before running.");
+    }
+
+    private void updateRunButtons() {
+        if (workflowMode)
+            return;
+        boolean disabled = job != null || editor.getText().isBlank() || !editorMatchesProject();
+        run.setDisable(disabled);
+        batch.setDisable(disabled);
+    }
+
     private void launch(String title, RunMode mode, JobAction action, RunCompletion completion) {
-        var current = new PythonJob();
+        var current = new ScriptJob();
         job = current;
         this.mode = mode;
         if (mcp != null)
             mcp.clearResults();
-        run.setDisable(true);
-        batch.setDisable(true);
+        updateRunButtons();
         stop.setDisable(false);
         var label = title + " · " + LocalTime.now().format(TIME);
         output.begin(label);
         message("Running…");
         pollLog.playFromStart();
-        Thread.ofVirtual().name("ci-analysis-python").start(() -> {
+        Thread.ofVirtual().name("ci-analysis-script").start(() -> {
             AnalysisResults result = null;
             Throwable failure = null;
             try {
@@ -538,7 +620,7 @@ final class AnalysisWindow {
             output.log(job.updatedLog());
     }
 
-    private void finish(PythonJob current, AnalysisResults result, Throwable error, String label, RunCompletion completion) {
+    private void finish(ScriptJob current, AnalysisResults result, Throwable error, String label, RunCompletion completion) {
         if (closed) {
             if (result != null)
                 Thread.ofVirtual().start(result::close);
@@ -553,14 +635,14 @@ final class AnalysisWindow {
             result = null;
             state = "stopped";
         } else if (error != null) {
-            current.append("\n" + PythonJob.describe(error) + "\n");
+            current.append("\n" + ScriptJob.describe(error) + "\n");
             message("Run failed. See Text for details.");
             state = "failed";
         } else {
             output.complete(result, label);
             message(result.exitCode() == 0 ? "Finished."
                     : mode == RunMode.BATCH ? "Finished with errors. See Batch status and Text."
-                    : "Python exited with an error. See Text for details.");
+                    : result.provenance().language() + " exited with an error. See Text for details.");
             state = result.exitCode() == 0 ? "finished" : "failed";
         }
         flushLog();
@@ -568,8 +650,7 @@ final class AnalysisWindow {
         job = null;
         mode = null;
         completion.finished(state, result, current.logText());
-        run.setDisable(false);
-        batch.setDisable(false);
+        updateRunButtons();
         stop.setDisable(true);
     }
 
@@ -581,7 +662,7 @@ final class AnalysisWindow {
             return;
         }
         try (var paths = Files.list(directory)) {
-            for (var path : paths.filter(AnalysisWindow::isPythonFile).sorted(Comparator.comparing(
+            for (var path : paths.filter(AnalysisWindow::isScriptFile).sorted(Comparator.comparing(
                     item -> item.getFileName().toString().toLowerCase(Locale.ROOT))).toList()) {
                 var item = CiUi.item(path.getFileName().toString());
                 item.setOnAction(event -> {
@@ -591,7 +672,7 @@ final class AnalysisWindow {
                 scripts.getItems().add(item);
             }
         } catch (IOException error) {
-            message("Could not list project scripts. " + PythonJob.describe(error));
+            message("Could not list project scripts. " + ScriptJob.describe(error));
         }
         if (scripts.getItems().isEmpty())
             emptyScripts();
@@ -603,33 +684,40 @@ final class AnalysisWindow {
         scripts.getItems().add(item);
     }
 
-    private static boolean isPythonFile(Path file) {
+    private static boolean isScriptFile(Path file) {
         return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-                && file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".py");
+                && ScriptLanguage.ofFilename(file.getFileName().toString()).isPresent();
     }
 
     private void importScript() {
         if (!canReplaceScript())
             return;
-        var chooser = scriptChooser("Import Python Script");
+        var chooser = scriptChooser("Import Analysis Script");
         var file = chooser.showOpenDialog(stage);
-        if (file != null)
-            readScript(file.toPath(), null);
+        if (file != null) {
+            var path = file.toPath().toAbsolutePath().normalize();
+            boolean inProject = Objects.equals(scriptDirectory(), path.getParent()) && isScriptFile(path);
+            readScript(path, inProject ? path : null);
+        }
     }
 
     private void readScript(Path path, Path saved) {
         try {
             if (Files.size(path) > 2 * 1024 * 1024)
                 throw new IOException("Scripts in the editor can be up to 2 MiB.");
-            loadScript(saved, readUtf8Script(path));
+            var filename = path.getFileName().toString();
+            if (ScriptLanguage.ofFilename(filename).isEmpty())
+                throw new IOException("Choose a .py or .R script.");
+            loadScript(saved, filename, readUtf8Script(path));
             if (workflowMode) workflowScriptName.setText(path.getFileName().toString());
             if (saved == null) {
                 savedText = null;
                 updateScriptName();
-            }
+            } else if (!workflowMode)
+                rememberProjectScript(saved);
             message("Opened " + path.getFileName() + ".");
         } catch (IOException | RuntimeException error) {
-            message("Could not open the script. " + PythonJob.describe(error));
+            message("Could not open the script. " + ScriptJob.describe(error));
         }
     }
 
@@ -645,17 +733,18 @@ final class AnalysisWindow {
                 throw new IOException("The project script folder must be a regular directory.");
             Path target = script;
             if (choose || target == null || !directory.equals(target.getParent())) {
-                var chooser = scriptChooser("Save Project Python Script");
+                var chooser = scriptChooser("Save Project Analysis Script");
+                chooser.setSelectedExtensionFilter(chooser.getExtensionFilters().get(editor.language().ordinal() + 1));
                 chooser.setInitialDirectory(directory.toFile());
-                chooser.setInitialFileName(script == null ? "analysis.py" : script.getFileName().toString());
+                chooser.setInitialFileName(script == null ? "analysis" + editor.language().suffix() : script.getFileName().toString());
                 var file = chooser.showSaveDialog(stage);
                 if (file == null)
                     return false;
                 target = file.toPath().toAbsolutePath().normalize();
                 if (!directory.equals(target.getParent()))
                     throw new IOException("Save the script in the current project's pythonscripts folder.");
-                if (!target.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".py"))
-                    throw new IOException("Choose a filename ending in .py.");
+                if (ScriptLanguage.ofFilename(target.getFileName().toString()).orElse(null) != editor.language())
+                    throw new IOException("Choose a filename ending in " + editor.language().suffix() + ".");
             }
             if (Files.isSymbolicLink(target))
                 throw new IOException("Choose a regular script file.");
@@ -665,36 +754,82 @@ final class AnalysisWindow {
             var content = editor.getText();
             OutputPane.writeAtomically(target, temporary -> Files.writeString(temporary, content, StandardCharsets.UTF_8));
             script = target;
+            editorProject = projectPath();
             savedText = content;
             updateScriptName();
+            rememberProjectScript(target);
             message("Saved " + target.getFileName() + ".");
             return true;
         } catch (IOException | RuntimeException error) {
-            message("Could not save the script. " + PythonJob.describe(error));
+            message("Could not save the script. " + ScriptJob.describe(error));
             return false;
         }
     }
 
     Path scriptDirectory() {
-        var project = qupath.getProject();
-        var path = project == null ? null : project.getPath();
+        var path = projectPath();
         if (path == null)
             return null;
-        path = path.toAbsolutePath().normalize();
         var parent = Files.isDirectory(path) ? path : path.getParent();
         return parent == null ? null : parent.resolve("pythonscripts");
+    }
+
+    private Path projectPath() {
+        var project = qupath.getProject();
+        var path = project == null ? null : project.getPath();
+        return path == null ? null : path.toAbsolutePath().normalize();
+    }
+
+    private boolean editorMatchesProject() {
+        return Objects.equals(editorProject, projectPath());
+    }
+
+    private Preferences scriptPreferences() {
+        return PathPrefs.getUserPreferences().node("ciAnalysisProjectScripts");
+    }
+
+    private static String scriptPreferenceKey(Path project) {
+        return UUID.nameUUIDFromBytes(project.toUri().toString().getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    private void rememberProjectScript(Path saved) {
+        var project = projectPath();
+        if (project != null)
+            scriptPreferences().put(scriptPreferenceKey(project), saved.getFileName().toString());
+    }
+
+    private void restoreProjectScript() {
+        loadScript(null, null, "");
+        var directory = scriptDirectory();
+        var project = projectPath();
+        var filename = directory == null ? "" : scriptPreferences().get(scriptPreferenceKey(project), "");
+        if (filename.isEmpty()) {
+            message("Choose a project script, import a file, or start a new script.");
+        } else {
+            var path = directory.resolve(filename).normalize();
+            if (directory.equals(path.getParent()) && filename.equals(path.getFileName().toString()) && isScriptFile(path))
+                readScript(path, path);
+            else
+                message("The last project script is unavailable: " + filename + ". Choose a script to continue.");
+        }
     }
 
     private static FileChooser scriptChooser(String title) {
         var chooser = new FileChooser();
         chooser.setTitle(title);
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Python script", "*.py"));
+        chooser.getExtensionFilters().addAll(
+                new FileChooser.ExtensionFilter("Analysis scripts", "*.py", "*.PY", "*.R", "*.r"),
+                new FileChooser.ExtensionFilter("Python scripts", "*.py", "*.PY"),
+                new FileChooser.ExtensionFilter("R scripts", "*.R", "*.r"));
         return chooser;
     }
 
-    private void loadScript(Path path, String content) {
+    private void loadScript(Path path, String name, String content) {
         script = path == null ? null : path.toAbsolutePath().normalize();
+        editorProject = projectPath();
+        draftName = name;
         savedText = content;
+        setLanguage(name == null ? ScriptLanguage.PYTHON : ScriptLanguage.ofFilename(name).orElse(ScriptLanguage.PYTHON));
         editor.load(content);
         updateScriptName();
     }
@@ -705,23 +840,30 @@ final class AnalysisWindow {
     }
 
     private boolean canReplaceScript() {
-        if (Objects.equals(savedText, editor.getText()))
+        if (!hasDraft())
             return true;
         var save = new ButtonType("Save", ButtonBar.ButtonData.YES);
         var discard = new ButtonType("Discard", ButtonBar.ButtonData.NO);
         var alert = new Alert(Alert.AlertType.CONFIRMATION, "Save changes to the current script?", save, discard, ButtonType.CANCEL);
         alert.initOwner(stage);
-        alert.setTitle("Unsaved Python Script");
+        alert.setTitle("Unsaved Analysis Script");
         return alert.showAndWait().filter(choice -> choice == discard || (choice == save && saveScript(false))).isPresent();
     }
 
+    private boolean hasDraft() {
+        return !Objects.equals(savedText, editor.getText());
+    }
+
     private String scriptLabel() {
-        String label = script == null ? "Untitled.py" : script.getFileName().toString();
-        return Objects.equals(savedText, editor.getText()) ? label : label + " (draft)";
+        String label = script != null ? script.getFileName().toString() : draftName;
+        if (label == null)
+            label = editor.getText().isBlank() ? "No script selected" : "Untitled" + editor.language().suffix();
+        return hasDraft() ? label + " (draft)" : label;
     }
 
     private void updateScriptName() {
         scriptName.setText(scriptLabel());
+        updateRunButtons();
     }
 
     private void message(String text) {
@@ -750,7 +892,11 @@ final class AnalysisWindow {
 
 
     Path pythonInterpreter() throws IOException {
-        return PythonJob.interpreter(pythonSetting.get());
+        return runtime(ScriptLanguage.PYTHON).executable();
+    }
+
+    private ScriptLanguage.Runtime runtime(ScriptLanguage language) throws IOException {
+        return language.runtime((language == ScriptLanguage.R ? rSetting : pythonSetting).get());
     }
 
     ReadOnlyStringProperty mcpStatusProperty() {
@@ -780,7 +926,7 @@ final class AnalysisWindow {
                 mcpStatus.bind(AnalysisMcp.statusProperty());
                 mcpEvent("Local MCP started for " + mcp.projectName());
             } catch (IOException | RuntimeException error) {
-                var detail = "Local MCP could not start. " + PythonJob.describe(error);
+                var detail = "Local MCP could not start. " + ScriptJob.describe(error);
                 mcpStatus.set(detail);
                 mcpEvent(detail);
             }
@@ -804,8 +950,13 @@ final class AnalysisWindow {
                 selection.selectedOnly() == null ? selected.isSelected() : selection.selectedOnly(), watch);
     }
 
-    void startMcpRun(String code, String name, McpSession.Inputs selection, RunCompletion completion) throws IOException {
-        startScript(code, name + " (MCP)", selection, completion);
+    void startMcpRun(String code, Path target, McpSession.Inputs selection, RunCompletion completion) throws IOException {
+        var name = target.getFileName().toString();
+        startScript(code, name + " (MCP)", ScriptLanguage.ofFilename(name).orElseThrow(), selection, completion);
+        if (!hasDraft()) {
+            loadScript(target, name, code);
+            rememberProjectScript(target);
+        }
     }
 
     void verifyMcpWrite(Path target) {
@@ -815,7 +966,7 @@ final class AnalysisWindow {
 
     void mcpScriptWritten(Path target, String code) {
         if (target.equals(script))
-            loadScript(target, code);
+            loadScript(target, target.getFileName().toString(), code);
         message("Saved " + target.getFileName() + ".");
     }
 
@@ -826,7 +977,7 @@ final class AnalysisWindow {
 
     @FunctionalInterface
     private interface JobAction {
-        AnalysisResults run(PythonJob job) throws IOException, InterruptedException;
+        AnalysisResults run(ScriptJob job) throws IOException, InterruptedException;
     }
 
     private enum RunMode { SINGLE, MCP, BATCH }

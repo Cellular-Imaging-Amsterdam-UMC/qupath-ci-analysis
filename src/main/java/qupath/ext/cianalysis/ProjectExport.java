@@ -148,7 +148,7 @@ public final class ProjectExport {
         });
         task.setOnFailed(e -> {
             status.textProperty().unbind();
-            status.setText(cancelled.get() ? "Export stopped." : PythonJob.describe(task.getException()));
+            status.setText(cancelled.get() ? "Export stopped." : ScriptJob.describe(task.getException()));
             close.setDisable(false);
             cancel.setDisable(true);
         });
@@ -229,7 +229,7 @@ public final class ProjectExport {
                     result.put("status", "Finished");
                 } catch (Exception e) {
                     result.put("status", cancelled.getAsBoolean() ? "Stopped" : "Failed");
-                    result.put("error", PythonJob.describe(e));
+                    result.put("error", ScriptJob.describe(e));
                     throw e;
                 }
                 progress.accept((i + 1.0) / entries.size(), entry.getImageName() + " · Exported");
@@ -238,7 +238,7 @@ public final class ProjectExport {
             return entries;
         } catch (Exception e) {
             summary.put("state", cancelled.getAsBoolean() ? "Stopped" : "Failed");
-            summary.put("error", PythonJob.describe(e));
+            summary.put("error", ScriptJob.describe(e));
             throw e;
         } finally {
             summary.put("finished", Instant.now().toString());

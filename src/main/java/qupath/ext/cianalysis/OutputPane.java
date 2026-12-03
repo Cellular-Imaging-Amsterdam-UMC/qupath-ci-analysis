@@ -128,10 +128,10 @@ final class OutputPane extends VBox {
         if (latest.provenance().request().has("batch")) {
             tabs.getSelectionModel().select(tables.tab);
         } else if (latest.exitCode() == 0) {
-            if (!images.items.getItems().isEmpty())
-                tabs.getSelectionModel().select(images.tab);
-            else if (!plots.items.getItems().isEmpty())
+            if (plots.items.getItems().stream().anyMatch(item -> item.error() == null))
                 tabs.getSelectionModel().select(plots.tab);
+            else if (!images.items.getItems().isEmpty())
+                tabs.getSelectionModel().select(images.tab);
             else if (!tables.items.getItems().isEmpty())
                 tabs.getSelectionModel().select(tables.tab);
         }
@@ -186,7 +186,7 @@ final class OutputPane extends VBox {
         scroll.setFitToWidth(true);
         scroll.setPrefViewportHeight(Math.clamp(selected.size() * 27, 28, 230));
         dialog.getDialogPane().setContent(new VBox(9,
-                new Label("The ZIP includes the exact script, input settings, and Python version."),
+                new Label("The ZIP includes the exact script, input settings, and runtime version."),
                 includeText, scroll, measurements));
         var next = new ButtonType("Choose Location…", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().addAll(next, ButtonType.CANCEL);
@@ -218,7 +218,7 @@ final class OutputPane extends VBox {
                 writeAtomically(target, action);
                 Platform.runLater(() -> status.accept("Saved " + target.getFileName() + "."));
             } catch (IOException | RuntimeException error) {
-                Platform.runLater(() -> status.accept("Could not save the result: " + PythonJob.describe(error)));
+                Platform.runLater(() -> status.accept("Could not save the result: " + ScriptJob.describe(error)));
             }
         });
     }
@@ -405,7 +405,7 @@ final class OutputPane extends VBox {
                             try {
                                 data = InteractiveScatter.read(item.scatter());
                             } catch (IOException | RuntimeException error) {
-                                detail = PythonJob.describe(error);
+                                detail = ScriptJob.describe(error);
                             }
                         }
                         var points = data;
@@ -419,7 +419,7 @@ final class OutputPane extends VBox {
                 } catch (IOException | RuntimeException error) {
                     Platform.runLater(() -> {
                         if (sequence == loadSequence)
-                            info.setText("Could not open the result. " + PythonJob.describe(error));
+                            info.setText("Could not open the result. " + ScriptJob.describe(error));
                     });
                 }
             });
@@ -569,13 +569,13 @@ final class OutputPane extends VBox {
                         try {
                             status.accept(SvgPlot.copy(bytes) ? "SVG copied to the clipboard." : "Could not copy the SVG.");
                         } catch (RuntimeException error) {
-                            status.accept("Could not copy the SVG. " + PythonJob.describe(error));
+                            status.accept("Could not copy the SVG. " + ScriptJob.describe(error));
                         }
                     });
                 } catch (IOException | RuntimeException error) {
                     Platform.runLater(() -> {
                         if (sequence == loadSequence)
-                            status.accept("Could not copy the SVG. " + PythonJob.describe(error));
+                            status.accept("Could not copy the SVG. " + ScriptJob.describe(error));
                     });
                 }
             });
@@ -673,7 +673,7 @@ final class OutputPane extends VBox {
             viewer.centerROI(object.getROI());
             showInViewer(viewer);
         } catch (IllegalArgumentException error) {
-            status.accept("Could not locate the result object. " + PythonJob.describe(error));
+            status.accept("Could not locate the result object. " + ScriptJob.describe(error));
         }
     }
 

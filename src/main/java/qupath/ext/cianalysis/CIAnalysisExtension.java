@@ -19,7 +19,7 @@ import qupath.lib.gui.extensions.QuPathExtension;
 
 import java.util.List;
 
-/** Project Python scripts and measurement analysis in QuPath. */
+/** Project scripts and measurement analysis in QuPath. */
 public final class CIAnalysisExtension implements QuPathExtension {
     static final String NAME = "CI Analysis";
     private AnalysisWindow window;
@@ -56,7 +56,7 @@ public final class CIAnalysisExtension implements QuPathExtension {
 
     @Override
     public String getDescription() {
-        return "Run Python on QuPath measurements and inspect tables, plots, and images with overlays.";
+        return "Run Python or R on QuPath measurements and inspect tables, plots, and images with overlays.";
     }
 
     @Override

@@ -32,6 +32,8 @@ final class AnalysisAssets {
                 copy(out, "skill/SKILL.md", "SKILL.md");
                 copy(out, "skill/contract.md", "references/contract.md");
                 copy(out, "measurement-summary.py", "scripts/measurement-summary.py");
+                copy(out, "new-analysis.py", "scripts/new-analysis.py");
+                copy(out, "new-analysis.R", "scripts/new-analysis.R");
             }
         });
     }

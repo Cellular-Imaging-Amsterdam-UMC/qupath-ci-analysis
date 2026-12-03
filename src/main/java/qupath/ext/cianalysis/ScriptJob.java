@@ -7,7 +7,6 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -16,7 +15,7 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class PythonJob {
+final class ScriptJob {
     private static final int LOG_LIMIT = 96 * 1024;
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private final StringBuilder log = new StringBuilder();
@@ -26,25 +25,12 @@ final class PythonJob {
     private Process process;
     private String runtimeVersion;
 
-    static Path interpreter(String configured) throws IOException {
-        var executable = configured == null || configured.isBlank() ? System.getenv("QUPATH_FULL_PYTHON") : configured;
-        if (executable == null || executable.isBlank())
-            throw new IOException("Choose a Python executable in Settings. QuPath Standalone Full provides one when started with its launcher.");
-        try {
-            var path = Path.of(executable).toAbsolutePath().normalize();
-            if (!Files.isRegularFile(path) || !Files.isExecutable(path))
-                throw new IOException("Python executable is unavailable: " + path);
-            return path;
-        } catch (InvalidPathException error) {
-            throw new IOException("The Python executable path is invalid.", error);
-        }
+    AnalysisResults run(ScriptLanguage.Runtime runtime, String source, AnalysisInput input) throws IOException, InterruptedException {
+        return run(runtime, source, input, null);
     }
 
-    AnalysisResults run(Path python, String source, AnalysisInput input) throws IOException, InterruptedException {
-        return run(python, source, input, null);
-    }
-
-    AnalysisResults run(Path python, String source, AnalysisInput input, Path capturedText) throws IOException, InterruptedException {
+    AnalysisResults run(ScriptLanguage.Runtime runtime, String source, AnalysisInput input, Path capturedText) throws IOException, InterruptedException {
+        var language = runtime.language();
         var started = Instant.now();
         scriptOutput = false;
         JsonObject request;
@@ -63,13 +49,13 @@ final class PythonJob {
                 throw new IOException("Could not read measurements: " + describe(error), error);
             }
             checkCancelled();
-            var script = run.path().resolve("script.py");
+            var script = run.path().resolve(language.archiveScript());
             Files.writeString(script, source, StandardCharsets.UTF_8);
             Files.createDirectory(run.path().resolve("output"));
-            append("Running Python…" + System.lineSeparator());
+            append("Running " + language + "…" + System.lineSeparator());
             int exit;
             try (var text = capturedText == null ? null : Files.newBufferedWriter(capturedText, StandardCharsets.UTF_8)) {
-                exit = execute(python, run.path(), List.of(script.toString(), run.path().resolve("request.json").toString()), line -> {
+                exit = execute(runtime, run.path(), List.of(script.toString(), run.path().resolve("request.json").toString()), line -> {
                     if (!line.isBlank()) scriptOutput = true;
                     if (text != null) text.write(line);
                     append(line);
@@ -77,9 +63,9 @@ final class PythonJob {
             }
             checkCancelled();
             if (exit != 0)
-                append(System.lineSeparator() + "Python exited with code " + exit + "." + System.lineSeparator());
+                append(System.lineSeparator() + language + " exited with code " + exit + "." + System.lineSeparator());
             var results = AnalysisResults.load(run, input, exit, this,
-                    new AnalysisResults.Provenance(source, request, started, runtimeVersion(python, run.path())));
+                    new AnalysisResults.Provenance(source, request, started, language, runtimeVersion(runtime, run.path())));
             handedOff = true;
             return results;
         } finally {
@@ -90,10 +76,11 @@ final class PythonJob {
 
     boolean hasScriptOutput() { return scriptOutput; }
 
-    int test(Path python) throws IOException, InterruptedException {
+    int test(ScriptLanguage.Runtime runtime) throws IOException, InterruptedException {
         try (var run = RunFiles.create()) {
-            var script = run.path().resolve("check_python.py");
-            Files.writeString(script, """
+            var script = run.path().resolve("check" + runtime.language().suffix());
+            var code = switch (runtime.language()) {
+                case PYTHON -> """
                     import sys
                     from importlib.metadata import version
                     import numpy, pandas, matplotlib
@@ -101,24 +88,33 @@ final class PythonJob {
                     print(sys.version.split()[0])
                     for package in ("numpy", "pandas", "matplotlib"):
                         print(f"{package}: {version(package)}")
-                    """, StandardCharsets.UTF_8);
-            return execute(python, run.path(), List.of(script.toString()));
+                    """;
+                case R -> """
+                    cat(R.version.string, "\\n")
+                    for (package in c("jsonlite", "readr", "dplyr", "ggplot2", "ragg", "svglite")) {
+                        if (!requireNamespace(package, quietly = TRUE)) stop(paste("Missing R package:", package))
+                        cat(package, ": ", as.character(packageVersion(package)), "\\n", sep = "")
+                    }
+                    """;
+            };
+            Files.writeString(script, code, StandardCharsets.UTF_8);
+            return execute(runtime, run.path(), List.of(script.toString()));
         }
     }
 
-    int report(Path python, Path folder, Path script, Path request) throws IOException, InterruptedException {
-        return execute(python, folder, List.of(script.toString(), request.toString()));
+    int report(ScriptLanguage.Runtime runtime, Path folder, Path script, Path request) throws IOException, InterruptedException {
+        return execute(runtime, folder, List.of(script.toString(), request.toString()));
     }
 
-    private int execute(Path python, Path folder, List<String> arguments) throws IOException, InterruptedException {
-        return execute(python, folder, arguments, this::append);
+    private int execute(ScriptLanguage.Runtime runtime, Path folder, List<String> arguments) throws IOException, InterruptedException {
+        return execute(runtime, folder, arguments, this::append);
     }
 
-    private String runtimeVersion(Path python, Path folder) throws InterruptedException {
+    private String runtimeVersion(ScriptLanguage.Runtime runtime, Path folder) throws InterruptedException {
         if (runtimeVersion == null) {
             var captured = new StringBuilder();
             try {
-                int status = execute(python, folder, List.of("--version"), captured::append);
+                int status = execute(runtime, folder, List.of("--version"), captured::append);
                 runtimeVersion = status == 0 && !captured.toString().isBlank() ? captured.toString().strip() : "Unavailable";
             } catch (IOException error) {
                 runtimeVersion = "Unavailable";
@@ -130,12 +126,30 @@ final class PythonJob {
     @FunctionalInterface
     private interface ProcessOutput { void accept(String chunk) throws IOException; }
 
-    private int execute(Path python, Path folder, List<String> arguments, ProcessOutput output)
+    private int execute(ScriptLanguage.Runtime runtime, Path folder, List<String> arguments, ProcessOutput output)
             throws IOException, InterruptedException {
-        var command = new ArrayList<>(List.of(python.toString(), "-u", "-B", "-X", "utf8"));
+        var command = new ArrayList<String>();
+        command.add(runtime.executable().toString());
+        if (runtime.language() == ScriptLanguage.PYTHON)
+            command.addAll(List.of("-u", "-B", "-X", "utf8"));
+        else if (!arguments.equals(List.of("--version")))
+            command.addAll(List.of("--vanilla", "--encoding=UTF-8"));
         command.addAll(arguments);
         var builder = new ProcessBuilder(command).directory(folder.toFile()).redirectErrorStream(true);
         var environment = builder.environment();
+        if (runtime.language() == ScriptLanguage.PYTHON)
+            configurePython(environment, runtime.executable(), folder);
+        else {
+            environment.remove("R_HOME");
+            if (isWindows())
+                environment.entrySet().removeIf(entry -> (entry.getKey().equals("LANG") || entry.getKey().startsWith("LC_"))
+                        && entry.getValue().equalsIgnoreCase("C.UTF-8"));
+        }
+        return execute(builder, output);
+    }
+
+    private static void configurePython(java.util.Map<String, String> environment, Path python, Path folder)
+            throws IOException {
         environment.remove("PYTHONPATH");
         environment.remove("PYTHONHOME");
         environment.put("PYTHONNOUSERSITE", "1");
@@ -152,6 +166,9 @@ final class PythonJob {
                         + root.resolve("Scripts") + ";" + existing);
             }
         }
+    }
+
+    private int execute(ProcessBuilder builder, ProcessOutput output) throws IOException, InterruptedException {
         Process current;
         synchronized (this) {
             checkCancelled();

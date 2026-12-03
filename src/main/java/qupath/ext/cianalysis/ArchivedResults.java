@@ -44,7 +44,8 @@ final class ArchivedResults {
             boolean handedOff = false;
             try {
                 var request = JsonParser.parseString(requiredText(zip, "request.json")).getAsJsonObject();
-                var script = requiredText(zip, "script.py");
+                var language = ScriptLanguage.valueOf(AnalysisResults.string(manifest, "language", "PYTHON"));
+                var script = requiredText(zip, language.archiveScript());
                 var log = text(zip, "text.txt");
                 var items = new ArrayList<AnalysisResults.Item>();
                 for (var definition : definitions) {
@@ -75,8 +76,10 @@ final class ArchivedResults {
                         extract(zip, run.path(), required(source, "path"), "input/");
                     }
                 }
+                var version = manifest.has("runtime_version") ? required(manifest, "runtime_version")
+                        : required(manifest, "python_version");
                 var provenance = new AnalysisResults.Provenance(script, request,
-                        Instant.parse(required(manifest, "started_at")), required(manifest, "python_version"));
+                        Instant.parse(required(manifest, "started_at")), language, version);
                 var result = new AnalysisResults(run, null, List.copyOf(items), manifest.get("exit_code").getAsInt(),
                         provenance, List.of());
                 handedOff = true;
@@ -85,7 +88,7 @@ final class ArchivedResults {
                 if (!handedOff) run.close();
             }
         } catch (RuntimeException error) {
-            throw new IOException("Invalid CI Analysis archive: " + PythonJob.describe(error), error);
+            throw new IOException("Invalid CI Analysis archive: " + ScriptJob.describe(error), error);
         }
     }
 

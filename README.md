@@ -1,6 +1,6 @@
 # QuPath CI Analysis
 
-CI Analysis runs ordinary Python scripts on QuPath measurements and shows
+CI Analysis runs Python and R scripts on QuPath measurements and shows
 the results beside the script. It is a QuPath 0.7 extension for **Text**,
 **Tables**, **Plots**, and **Images**, including source-image crops with
 annotation and detection overlays.
@@ -17,7 +17,26 @@ Restart QuPath and choose **Extensions → CI Analysis → Open Analysis…**.
 QuPath Standalone Full supplies Python 3.12, NumPy, pandas, and Matplotlib
 when started with its launcher. In a separate installation, open
 **Settings**, select a Python executable with those packages, and use
-**Test Python**.
+**Test Python**. For R, use Standalone Full's bundled runtime or select
+`Rscript.exe` in **Settings** and click **Test R**. The starter uses
+`jsonlite`, `readr`, `ggplot2`, `ragg` and `svglite`. The bundled R
+environment includes those packages and `dplyr`.
+
+## Run a project script
+
+Choose a saved file from **Project Scripts**. CI Analysis remembers the
+selected script for that project and restores it when you reopen the window.
+Switching images within the project keeps the editor on the same script. If
+the saved file is missing, choose a script before running. To try the built-in
+summary, choose **Start from Example → Measurement summary**.
+
+Choose **Language → Python** or **Language → R**, then select **New** for a
+starter that reads measurements and creates text, a linked table, a plot in
+PNG and SVG, and a QuPath overlay. Opening a `.py` or `.R` file selects its
+language. The filename also selects the language for Local MCP and CI Workflow.
+
+When a run produces both a plot and an image overlay, CI Analysis opens
+**Plots** first. The overlay is available in **Images**.
 
 ## Export project data
 
@@ -61,8 +80,8 @@ installs these dependencies with its Python environment.
    QuPath object selection. To use an export, choose **Measurement File** and
    open a UTF-8 CSV, TSV, or QuPath TXT file. Set the delimiter explicitly if
    the preview reports ambiguity.
-2. Start with the example already in the editor or use **Import…** for an
-   existing `.py` file. Adjust settings at the top of the script and click
+2. Select a language and click **New**, or use **Import…** for an existing
+   `.py` or `.R` file. Adjust settings at the top of the script and click
    **Run**. **Save** stores the script under `pythonscripts/` beside the
    current project's `.qpproj` file.
 3. Inspect the output in one of the four tabs. **Save…** exports only the
@@ -71,21 +90,21 @@ installs these dependencies with its Python environment.
    **Show in Viewer** locates a linked object or rendered region in the open
    source image.
 
-The starter script summarizes measurements, produces a ranked table and
-a histogram when numeric measurements are available, and can render
+Each starter summarizes measurements, produces a linked table and a histogram
+when numeric measurements are available, and can render
 QuPath object outlines. View the [script contract](src/main/resources/qupath/ext/cianalysis/skill/contract.md)
 for custom outputs, including filled overlays, overview images, annotation
-crops, and Python-generated PNGs.
+crops, and script-generated PNGs.
 
 ### Preview, examples, and run archives
 
 - **Input Preview…** shows the selected source, live object counts, and exact
   column names. **Run** uses the current input directly and reports input or
-  Python errors in CI Analysis.
+  runtime errors in CI Analysis.
 - **Start from Example** opens an editable Python script for annotation intensity,
   classification counts, a linked two-channel scatter, or class overlays.
 - **Save Run…** exports a ZIP with the exact script text, the original request,
-  Python version, and the selected results. Select **Include a copy of the input
+  runtime version, and the selected results. Select **Include a copy of the input
   measurement tables** to include the captured measurement data.
 - In a linked scatter plot, clicking a point selects its row in **Tables** and
   locates the corresponding QuPath object. The **Interactive** toggle switches
@@ -125,7 +144,7 @@ views in a dedicated **Script Results** window. Use the per-tab save buttons or
 For manual import, use **Download Skill** with the same prompt. Import the
 returned script, review it, and click **Run**.
 
-Python scripts execute with the current user's permissions.
+Scripts execute with the current user's permissions.
 
 ## Local MCP
 
@@ -139,7 +158,7 @@ working in QuPath and use it to pause or resume MCP.
 | MCP tool | What it returns or does |
 | --- | --- |
 | `get_context` | The active project name, CI Analysis script contract, and exact column names. |
-| `list_scripts`, `read_script` | Saved Python filenames and, for one script, its source and revision. |
+| `list_scripts`, `read_script` | Saved Python and R filenames and, for one script, its source and revision. |
 | `write_script` | Saves a new script or an edit in `pythonscripts/`. Use the revision from `read_script` for an edit. |
 | `request_run` | Starts a saved script by `name` or the `request_id` from `write_script`. |
 | `get_status` | Returns the state of a run by `request_id`. |

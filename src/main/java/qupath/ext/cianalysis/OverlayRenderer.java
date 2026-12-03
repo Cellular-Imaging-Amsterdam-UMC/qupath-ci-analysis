@@ -24,7 +24,7 @@ final class OverlayRenderer {
     private static final int MAX_SIDE = 2048;
     private static final int MAX_OVERLAYS = 10_000;
 
-    static ImageRegion render(AnalysisInput input, JsonObject request, Path output, PythonJob job)
+    static ImageRegion render(AnalysisInput input, JsonObject request, Path output, ScriptJob job)
             throws IOException, InterruptedException {
         var image = input.image;
         if (image == null)
@@ -81,7 +81,7 @@ final class OverlayRenderer {
         } catch (IOException | InterruptedException error) {
             throw error;
         } catch (Exception error) {
-            throw new IOException(PythonJob.describe(error), error);
+            throw new IOException(ScriptJob.describe(error), error);
         }
         return region;
     }
@@ -129,7 +129,7 @@ final class OverlayRenderer {
         return ImageRegion.createInstance(x, y, width, height, z, t);
     }
 
-    private static void paint(List<Layer> layers, Graphics2D graphics, ImageRegion tile, double scale, PythonJob job) {
+    private static void paint(List<Layer> layers, Graphics2D graphics, ImageRegion tile, double scale, ScriptJob job) {
         var copy = (Graphics2D) graphics.create();
         try {
             copy.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);

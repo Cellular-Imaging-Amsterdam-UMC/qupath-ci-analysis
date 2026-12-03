@@ -90,7 +90,7 @@ final class AiHelpDialog {
         openMcp.setOnAction(event -> window.showMcpDialog());
 
         var title = label("Connect your AI assistant", "analysis-title");
-        var intro = label("Create and run Python analyses for your QuPath project.", "analysis-muted");
+        var intro = label("Create and run Python or R analyses for your QuPath project.", "analysis-muted");
         var hero = new HBox(12, CIAnalysisExtension.Icon.view(36), new VBox(3, title, intro));
         hero.setAlignment(Pos.CENTER_LEFT);
         var header = new VBox(12, hero, connection);
@@ -197,7 +197,7 @@ final class AiHelpDialog {
                 command.positionCaret(0);
             } catch (IOException | RuntimeException error) {
                 command.setPromptText("Choose a Python executable in CI Analysis Settings, then reopen AI Help. "
-                        + PythonJob.describe(error));
+                        + ScriptJob.describe(error));
             }
         }
         copyCommand.setDisable(command.getText().isEmpty());
@@ -226,11 +226,11 @@ final class AiHelpDialog {
                             .append(String.join("\n", fields)).append("\n\n"));
                     Platform.runLater(() -> finishSchema(request, overview.toString().stripTrailing(), "Column names added to the prompt."));
                 } catch (IOException | RuntimeException error) {
-                    Platform.runLater(() -> finishSchema(request, "", "Could not add column names. " + PythonJob.describe(error)));
+                    Platform.runLater(() -> finishSchema(request, "", "Could not add column names. " + ScriptJob.describe(error)));
                 }
             });
         } catch (IOException | RuntimeException error) {
-            finishSchema(request, "", "Could not add column names. " + PythonJob.describe(error));
+            finishSchema(request, "", "Could not add column names. " + ScriptJob.describe(error));
         }
     }
 
@@ -258,7 +258,7 @@ final class AiHelpDialog {
                 AnalysisAssets.saveSkill(target.toPath());
                 Platform.runLater(() -> feedback.setText("Skill saved to " + target.getName() + "."));
             } catch (IOException error) {
-                Platform.runLater(() -> feedback.setText("Could not save the skill. " + PythonJob.describe(error)));
+                Platform.runLater(() -> feedback.setText("Could not save the skill. " + ScriptJob.describe(error)));
             }
         });
     }

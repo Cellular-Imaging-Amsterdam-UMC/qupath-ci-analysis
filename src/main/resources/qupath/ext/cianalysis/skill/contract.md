@@ -1,7 +1,8 @@
 # QuPath CI Analysis script contract, version 1
 
-CI Analysis runs a Python file and passes a UTF-8 JSON request as the first
-argument. The request's parent serves as the run directory. Read input assets
+CI Analysis runs a Python (`.py`) or R (`.R`) script and passes a UTF-8 JSON request
+as its first argument. Read it from `sys.argv[1]` in Python or
+`commandArgs(trailingOnly = TRUE)[1]` in R. The request's parent serves as the run directory. Read input assets
 relative to that directory. Write results in its existing `output/` folder.
 
 ```json
@@ -16,12 +17,14 @@ relative to that directory. Write results in its existing `output/` folder.
 
 Source names are `annotations`, `detections`, or `file`. Check for their presence
 and pass each source's delimiter and encoding to the CSV reader. The `image`
-field is available for Current Image. QuPath's live tables include `Object ID`.
+field is available for Current Image. In R use `request[["image"]]` to check
+for it, because a combined workflow request can contain `image_count`.
+QuPath's live tables include `Object ID`.
 Keep IDs as text. Object identifiers from a file are ordinary data.
 
 - Text comes from stdout and stderr. Use `print()` for a summary.
 - CSV and TSV files directly inside `output/` show as tables.
-- PNG files directly inside `output/` show as plots. Use Matplotlib's `Agg` backend.
+- PNG files directly inside `output/` show as plots. Use Matplotlib's `Agg` backend in Python or `ragg` in R.
 - To offer vector export, save a UTF-8 SVG beside the PNG using the same
   filename stem, or set the plot item's `svg` path explicitly. An SVG can also
   stand alone for save and copy. Supply a PNG for a rendered preview.
