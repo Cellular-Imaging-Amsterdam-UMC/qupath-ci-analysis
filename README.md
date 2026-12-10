@@ -99,7 +99,7 @@ Use **Add to Plots** to queue another chart and **Update plot** to edit a
 queued chart. **Generate plot** previews edited settings in the right panel. With a saved plot selected and unchanged, it regenerates the saved list. Save
 PNG or SVG from **Plots** and export the plotted values or summaries as
 CSV from **Tables**. Use the **Interactive Analysis** workflow step with the same
-settings to generate plots in a batch. Run the workflow with the step's
+settings to generate plots in a batch. Use CI Workflow 0.1.12 or later to install the released step. Run the workflow with the step's
 settings empty to prepare measurements first. Then open the step's **Settings**
 to view the last run's plots and tables beside the settings. Select a saved plot to open its result, or edit the settings and preview the changes. **Save step** stores
 the settings directly when the workflow is already saved and has no other
