@@ -2,7 +2,7 @@
 
 [QuPath CI catalog and documentation](https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/)
 
-CI Analysis runs Python and R scripts on QuPath measurements and shows
+CI Analysis runs Python, R, and native QuPath Groovy scripts on QuPath measurements and shows
 the results beside the script. It is a QuPath 0.7 extension for **Text**,
 **Tables**, **Plots**, and **Images**, including source-image crops with
 annotation and detection overlays.
@@ -24,7 +24,7 @@ when started with its launcher. In a separate installation, open
 **Test Python**. For R, use Standalone Full's bundled runtime or select
 `Rscript.exe` in **Settings** and click **Test R**. The starter uses
 `jsonlite`, `readr`, `ggplot2`, `ragg` and `svglite`. The bundled R
-environment includes those packages and `dplyr`.
+environment includes those packages and `dplyr`. QuPath Groovy uses the scripting engine already available in QuPath.
 
 ## Run a project script
 
@@ -34,10 +34,16 @@ Switching images within the project keeps the editor on the same script. If
 the saved file is missing, choose a script before running. To try the built-in
 summary, choose **Start from Example → Measurement summary**.
 
-Choose **Language → Python** or **Language → R**, then select **New** for a
-starter that reads measurements and creates text, a linked table, a plot in
-PNG and SVG, and a QuPath overlay. Opening a `.py` or `.R` file selects its
-language. The filename also selects the language for Local MCP and CI Workflow.
+Choose **Python**, **R**, or **QuPath Groovy** under **Language**. **New** starts
+a script with text, a linked table, a PNG/SVG plot and a QuPath overlay.
+**Start from Example** shows scripts for that language. The Groovy menu includes
+a measurement summary, mean intensity by annotation, counts by classification,
+a two-channel scatter plot, and classification overlays.
+
+Opening a `.py`, `.R`, or `.groovy` file selects its language. The filename also
+selects the language for Local MCP and CI Workflow. Groovy receives the request
+path in `args[0]` and can use the native QuPath scripting functions. A
+multi-image workflow runs the analysis once over the merged tables.
 
 When a run produces both a plot and an image overlay, CI Analysis opens
 **Plots** first. The overlay is available in **Images**.
@@ -77,6 +83,29 @@ python -m pip install reportlab==4.4.10 resvg_py==0.5.0 in the interpreter confi
 **CI Analysis → Settings** before using the PDF option. QuPath Standalone Full
 installs these dependencies with its Python environment.
 
+## Interactive analysis
+
+Choose **Extensions → CI Analysis → Interactive Analysis…**. Use the current
+image or choose a set of project images. Select annotations or detections,
+then choose a histogram, box plot, violin plot, bar chart, 2D scatter plot,
+2D density plot or **Spatial measurement maps**. Choose measurements and
+classification filters in the left panel. **All classes** includes all objects.
+Select specific classes to compare them separately with **Group by → Classification**.
+Bar charts can plot counts, means or medians. Spatial measurement maps color
+the actual object outlines on the selected Z slice and timepoint with QuPath's
+color LUTs, display limits, range filtering and adjustable overlay opacity.
+
+Use **Add to Plots** to queue another chart and **Update plot** to edit a
+queued chart. **Generate plot** previews edited settings in the right panel. With a saved plot selected and unchanged, it regenerates the saved list. Save
+PNG or SVG from **Plots** and export the plotted values or summaries as
+CSV from **Tables**. Use the **Interactive Analysis** workflow step with the same
+settings to generate plots in a batch. Run the workflow with the step's
+settings empty to prepare measurements first. Then open the step's **Settings**
+to view the last run's plots and tables beside the settings. Select a saved plot to open its result, or edit the settings and preview the changes. **Save step** stores
+the settings directly when the workflow is already saved and has no other
+pending edits. Use **Save** for new workflows and graphs with pending edits.
+Connect **Results** to **Save Results** for batch export.
+
 ## Run an analysis
 
 1. Open a QuPath image and select **Current Image**. Choose **Annotations**,
@@ -85,7 +114,7 @@ installs these dependencies with its Python environment.
    open a UTF-8 CSV, TSV, or QuPath TXT file. Set the delimiter explicitly if
    the preview reports ambiguity.
 2. Select a language and click **New**, or use **Import…** for an existing
-   `.py` or `.R` file. Adjust settings at the top of the script and click
+   `.py`, `.R`, or `.groovy` file. Adjust settings at the top of the script and click
    **Run**. **Save** stores the script under `pythonscripts/` beside the
    current project's `.qpproj` file.
 3. Inspect the output in one of the four tabs. **Save…** exports only the

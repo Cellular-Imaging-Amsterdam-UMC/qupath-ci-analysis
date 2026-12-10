@@ -2,6 +2,7 @@ package qupath.ext.cianalysis;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import qupath.lib.projects.Project;
 import qupath.lib.projects.ProjectImageEntry;
 
 import java.awt.image.BufferedImage;
@@ -17,7 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 final class BatchAnalysis {
-    static AnalysisResults run(ScriptJob job, ScriptLanguage.Runtime runtime, String script, Path project,
+    static AnalysisResults run(ScriptJob job, ScriptLanguage.Runtime runtime, String script, Project<BufferedImage> project,
                                List<ProjectImageEntry<BufferedImage>> images, boolean annotations, boolean detections)
             throws IOException, InterruptedException {
         var start = Instant.now();

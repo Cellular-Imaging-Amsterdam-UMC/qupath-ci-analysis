@@ -34,14 +34,13 @@ public final class WorkflowAnalysis {
              BooleanSupplier cancelled, BiConsumer<Double, String> progress) throws Exception {
         var script = AnalysisResults.string(settings, "script", "");
         if (script.isBlank() || script.getBytes(StandardCharsets.UTF_8).length > 512 * 1024)
-            throw new IllegalArgumentException("Configure a Python or R script of up to 512 KiB in CI Analysis.");
+            throw new IllegalArgumentException("Configure a Python, R, or QuPath Groovy script of up to 512 KiB in CI Analysis.");
         boolean annotations = settings.has("annotations") && settings.get("annotations").getAsBoolean();
         boolean detections = settings.has("detections") && settings.get("detections").getAsBoolean();
         var filename = AnalysisResults.string(settings, "scriptName", "analysis.py");
         var language = ScriptLanguage.ofFilename(filename)
-                .orElseThrow(() -> new IllegalArgumentException("Use a .py or .R filename in CI Analysis."));
-        var interpreter = language.runtime(AnalysisResults.string(
-                settings, language.settingsKey(), AnalysisWindow.preferredExecutable(language)));
+                .orElseThrow(() -> new IllegalArgumentException("Use a .py, .R, or .groovy filename in CI Analysis."));
+        var interpreter = language.runtime(AnalysisWindow.workflowExecutable(language, settings));
         var job = new ScriptJob();
         var monitor = Thread.ofVirtual().start(() -> {
             try {
@@ -54,11 +53,11 @@ public final class WorkflowAnalysis {
                 var entry = entries.getFirst();
                 var data = entry.readImageData();
                 try (var server = data.getServer()) {
-                    save(job, interpreter, script, AnalysisInput.fromProjectEntry(project.getPath(), entry, data,
+                    save(job, interpreter, script, AnalysisInput.fromProjectEntry(project, entry, data,
                             annotations, detections), directory, progress);
                 }
             } else {
-                var input = AnalysisInput.snapshot("Workflow tables", (root, activeJob) -> {
+                var input = AnalysisInput.snapshot("Workflow tables", project, (root, activeJob) -> {
                     var request = aggregate(project, entries, annotations, detections, root, activeJob, progress);
                     var sources = request.getAsJsonObject("sources");
                     copyResultTables(archives, root, activeJob, sources);
@@ -129,7 +128,7 @@ public final class WorkflowAnalysis {
                 boolean d = detections && !data.getHierarchy().getDetectionObjects().isEmpty();
                 if (a || d) {
                     var folder = Files.createDirectory(snapshots.resolve(Integer.toString(i)));
-                    try (var source = AnalysisInput.fromProjectEntry(project.getPath(), entry, data, a, d)) {
+                    try (var source = AnalysisInput.fromProjectEntry(project, entry, data, a, d)) {
                         var request = source.write(folder, job);
                         for (var file : request.getAsJsonObject("sources").entrySet()) {
                             var csv = folder.resolve(file.getValue().getAsJsonObject().get("path").getAsString());

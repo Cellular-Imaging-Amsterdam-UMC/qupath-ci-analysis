@@ -26,7 +26,7 @@ import qupath.lib.roi.ROIs
 def work = Path.of(System.getenv('CI_ANALYSIS_TEST_WORK'))
 def imagePath = Path.of(System.getenv('CI_ANALYSIS_TEST_IMAGE'))
 def userPath = Path.of(System.getenv('CI_ANALYSIS_TEST_USER_PATH'))
-def testR = System.getenv('QUPATH_FULL_RSCRIPT') != null
+def testR = System.getenv('CI_ANALYSIS_TEST_RSCRIPT') != null
 PathPrefs.userPathProperty().set(userPath.toString())
 
 def onFx = { Closure action ->
@@ -191,7 +191,11 @@ try {
     }
     assert pythonReport.startsWith('Python is ready.') : pythonReport
     if (testR) {
-        onFx { settings.scene.root.lookupAll('.button').find { it.text == 'Test R' }.fire() }
+        onFx {
+            assert settings.scene.lookup('#analysis-rscript-path').text.isBlank()
+            assert settings.scene.lookup('#analysis-rscript-status').text.contains(System.getenv('CI_ANALYSIS_TEST_RSCRIPT'))
+            settings.scene.root.lookupAll('.button').find { it.text == 'Test R' }.fire()
+        }
         def rReport = waitFor('bundled R import check') {
             def detail = settings.scene.lookup('#analysis-rscript-status').text
             detail.startsWith('Checking R') ? null : detail
@@ -223,6 +227,13 @@ try {
             control('analysis-new').fire()
             assert control('analysis-editor').text.contains('distribution.svg')
             assert control('analysis-script-name').text == (language == 'R' ? 'analysis.R' : 'analysis.py')
+            if (language == 'R') {
+                assert control('analysis-examples').items*.text == ['Measurement summary']
+                control('analysis-examples').items.first().fire()
+                assert control('analysis-script-language').value.name() == 'R'
+                assert control('analysis-script-name').text == 'measurement-summary.R'
+                assert control('analysis-editor').text.contains('jsonlite::fromJSON')
+            }
             control('analysis-annotations').selected = false
             control('analysis-detections').selected = true
         }
@@ -242,8 +253,64 @@ try {
         }
     }
     println 'PASS: New creates runnable language templates with the same four output types.'
+    def groovy = Enum.valueOf(scriptLanguage, 'GROOVY')
+    def extraMeasurements = ['ROI: Channel 1: Mean', 'ROI: Channel 2: Mean']
+    onFx {
+        anno.measurementList.put(extraMeasurements[0], 4.0)
+        first.measurementList.put(extraMeasurements[0], 6.0)
+        first.measurementList.put(extraMeasurements[1], 10.0)
+        second.measurementList.put(extraMeasurements[0], 12.0)
+        second.measurementList.put(extraMeasurements[1], 18.0)
+        control('analysis-script-language').value = groovy
+        assert control('analysis-script-name').text == 'analysis.groovy'
+        assert control('analysis-examples').items*.text == ['Measurement summary', 'Mean intensity by annotation',
+                'Counts by classification', 'Two-channel scatter', 'Classification overlays']
+    }
+    def groovyExamples = [
+        'Measurement summary': ['TABLE', 'PLOT', 'IMAGE'],
+        'Mean intensity by annotation': ['TABLE', 'PLOT'],
+        'Counts by classification': ['TABLE', 'PLOT'],
+        'Two-channel scatter': ['TABLE', 'PLOT'],
+        'Classification overlays': ['IMAGE', 'TABLE']
+    ]
+    groovyExamples.each { title, expectedKinds ->
+        onFx {
+            control('analysis-annotations').selected = true
+            control('analysis-detections').selected = true
+            control('analysis-examples').items.find { it.text == title }.fire()
+            assert control('analysis-script-language').value == groovy
+            assert control('analysis-script-name').text.endsWith('.groovy')
+        }
+        launch()
+        finished()
+        onFx {
+            def output = field(field(window, 'output'), 'results')
+            assert status() == 'Finished.' : log()
+            assert output.provenance().language() == groovy
+            assert output.items()*.kind()*.name() == expectedKinds : title
+            assert output.items().every { it.error() == null } : output.items()*.error()
+            assert output.items().findAll { it.kind().name() == 'PLOT' }.every { it.svg() != null }
+            if (title == 'Two-channel scatter')
+                assert output.items().find { it.kind().name() == 'PLOT' }.scatter() != null
+        }
+    }
+    onFx { [anno, first, second].each { object -> extraMeasurements.each { object.measurementList.remove(it) } } }
+    println 'PASS: five QuPath Groovy examples produced tables, PNG/SVG plots and overlays in the installed GUI.'
+    onFx { edit('println "Groovy interruption test"\nThread.sleep(15000L)') }
+    launch()
+    waitFor('running Groovy before interruption') { log().contains('Groovy interruption test') }
+    onFx { control('analysis-stop').fire() }
+    finished()
+    onFx {
+        assert status() == 'Run stopped.' : log()
+        def saved = window.class.getDeclaredField('savedText')
+        assert saved.trySetAccessible()
+        saved.set(window, control('analysis-editor').text)
+    }
+
 
     onFx {
+        control('analysis-script-language').value = Enum.valueOf(scriptLanguage, 'PYTHON')
         control('analysis-annotations').selected = true
         assert control('analysis-examples').items*.text == ['Measurement summary', 'Mean intensity by annotation', 'Counts by classification',
                 'Two-channel scatter', 'Classification overlays']
@@ -444,10 +511,9 @@ print("Four output types verified")
     def pngBase64 = Base64.encoder.encodeToString(Files.readAllBytes(png.path()))
     assert wrapped.contains(pngBase64)
     show('Text')
-    onFx {
-        control('analysis-text-copy').fire()
-        assert Clipboard.systemClipboard.string.contains('Four output types verified')
-    }
+    waitFor('analysis text ready to copy') { log().contains('Four output types verified') }
+    onFx { control('analysis-text-copy').fire() }
+    waitFor('analysis text copied') { Clipboard.systemClipboard.string?.contains('Four output types verified') }
     println 'PASS: Images displays native overlay and Python PNG; pixel, clipboard, and viewer checks passed for the four tabs.'
     onFx { assert !control('analysis-save-run').disabled }
     def runArchive = loader.loadClass('qupath.ext.cianalysis.RunArchive')
@@ -797,7 +863,7 @@ time.sleep(60)
         def liveContext = tool('get_context', [sources: ['annotations'], selected_only: false]).sources.annotations
         assert liveContext.columns.contains('Marker µm') && liveContext.rows == 1
         assert tool('list_scripts', [:]).scripts.contains('example.py')
-        assert tool('read_script', [name: '../example.py'], true).contains('simple .py or .R filename')
+        assert tool('read_script', [name: '../example.py'], true).contains('simple .py, .R, or .groovy filename')
 
         def exampleSource = Files.readString(Path.of(System.getenv('CI_ANALYSIS_OUTPUT_EXAMPLE')))
         def draft = scripts.resolve('ci-analysis-output-test.py')
@@ -915,11 +981,31 @@ time.sleep(60)
             assert rBatch.children().every { it.provenance().language().name() == 'R' }
 
             def workflowOutput = Files.createDirectory(work.resolve('Workflow R results'))
-            def workflowConfig = new com.google.gson.JsonObject()
-            workflowConfig.addProperty('scriptName', 'analysis-test.R')
-            workflowConfig.addProperty('script', rTemplate)
-            workflowConfig.addProperty('annotations', true)
+            def previous = new com.google.gson.JsonObject()
+            previous.addProperty('rscript', '')
+            previous.addProperty('annotations', true)
+            previous.addProperty('detections', false)
             def workflowAnalysis = loader.loadClass('qupath.ext.cianalysis.WorkflowAnalysis')
+            def rPreference = window.class.getDeclaredField('RSCRIPT')
+            assert rPreference.trySetAccessible()
+            def rPath = System.getenv('CI_ANALYSIS_TEST_RSCRIPT')
+            onFx { rPreference.get(null).set(rPath) }
+            def configure = new FutureTask({ workflowAnalysis.configure(gui, gui.stage, data, previous) } as Callable)
+            Platform.runLater(configure)
+            def workflowStage = waitFor('CI Analysis workflow settings') { findStage('CI Analysis · Workflow settings') }
+            onFx {
+                def settingsControl = { id -> workflowStage.scene.lookup('#' + id) }
+                settingsControl('analysis-script-language').value = Enum.valueOf(scriptLanguage, 'R')
+                settingsControl('analysis-examples').items.first().fire()
+                assert settingsControl('analysis-script-language').value.name() == 'R'
+                assert settingsControl('analysis-workflow-script-name').text == 'measurement-summary.R'
+                assert settingsControl('analysis-editor').text.contains('jsonlite::fromJSON')
+                settingsControl('analysis-run').fire()
+            }
+            def workflowConfig = configure.get(30, TimeUnit.SECONDS)
+            assert workflowConfig.get('rscript').asString == rPath
+            // An existing step with an explicitly blank path inherits the Analysis preference at run time.
+            workflowConfig.addProperty('rscript', '')
             workflowAnalysis.run(gui, project, project.imageList.take(2), workflowConfig, workflowOutput,
                     { false } as java.util.function.BooleanSupplier,
                     { percent, detail -> } as java.util.function.BiConsumer)
@@ -941,6 +1027,69 @@ time.sleep(60)
             }
             println 'PASS: R works in Local MCP, multi-image batch, and Workflow with archive reopening.'
         }
+
+        def workflowAnalysis = loader.loadClass('qupath.ext.cianalysis.WorkflowAnalysis')
+        def previousGroovy = new com.google.gson.JsonObject()
+        previousGroovy.addProperty('annotations', true)
+        previousGroovy.addProperty('detections', false)
+        def configureGroovy = new FutureTask({ workflowAnalysis.configure(gui, gui.stage, data, previousGroovy) } as Callable)
+        Platform.runLater(configureGroovy)
+        def groovyStage = waitFor('CI Analysis Groovy workflow settings') { findStage('CI Analysis · Workflow settings') }
+        onFx {
+            def stepControl = { id -> groovyStage.scene.lookup('#' + id) }
+            stepControl('analysis-script-language').value = groovy
+            stepControl('analysis-examples').items.first().fire()
+            assert stepControl('analysis-workflow-script-name').text == 'measurement-summary.groovy'
+            stepControl('analysis-run').fire()
+        }
+        def groovyConfig = configureGroovy.get(30, TimeUnit.SECONDS)
+        def groovySource = groovyConfig.get('script').asString
+        def nativeSource = groovySource + '''
+assert getProject() != null
+assert getCurrentImageData() != null
+println 'Native QuPath context'
+'''
+        def groovyRun = tool('write_script', [name: 'analysis-test.groovy', source: nativeSource])
+        assert tool('list_scripts', [:]).scripts.contains('analysis-test.groovy')
+        def groovyRequest = tool('request_run', [request_id: groovyRun.request_id, sources: ['detections'], selected_only: false])
+        finished()
+        def groovyResult = tool('get_results', [request_id: groovyRequest.request_id])
+        assert groovyResult.status == 'finished' && groovyResult.text.contains('Native QuPath context') : groovyResult.text
+        assert groovyResult.items*.kind == ['table', 'plot', 'image']
+        assert groovyResult.items[1].svg_available
+
+        def groovyWorkflowOutput = Files.createDirectory(work.resolve('Workflow Groovy results'))
+        workflowAnalysis.run(gui, project, project.imageList.take(2), groovyConfig, groovyWorkflowOutput,
+                { false } as java.util.function.BooleanSupplier,
+                { percent, detail -> } as java.util.function.BiConsumer)
+        def groovyArchive = groovyWorkflowOutput.resolve('analysis.zip')
+        new java.util.zip.ZipFile(groovyArchive.toFile()).withCloseable { archive ->
+            assert archive.getEntry('script.groovy') != null
+            assert archive.getEntry('script-text.txt') != null
+            def manifest = archive.getInputStream(archive.getEntry('run.json')).withReader('UTF-8') {
+                new com.google.gson.Gson().fromJson(it, Map)
+            }
+            assert manifest.language == 'GROOVY' && manifest.runtime_version.contains('Groovy')
+            assert manifest.artifacts*.kind == ['table', 'plot']
+            assert manifest.artifacts.find { it.kind == 'plot' }.svg
+        }
+        def groovyArchives = loader.loadClass('qupath.ext.cianalysis.ArchivedResults')
+        def readGroovy = groovyArchives.getDeclaredMethod('load', Path.class)
+        assert readGroovy.trySetAccessible()
+        readGroovy.invoke(null, groovyArchive).results().withCloseable {
+            assert it.provenance().language() == groovy && it.items().size() == 2
+        }
+        def groovyExport = Files.createDirectory(work.resolve('Workflow Groovy saved results'))
+        def saveResults = loader.loadClass('qupath.ext.cianalysis.SaveResults')
+        saveResults.save([groovy: groovyArchive], new com.google.gson.JsonObject(), groovyExport, 'Groovy example',
+                { false } as java.util.function.BooleanSupplier,
+                { percent, detail -> } as java.util.function.BiConsumer)
+        def outputFiles = Files.walk(groovyExport).withCloseable { paths ->
+            paths.filter { Files.isRegularFile(it) }.map { it.fileName.toString() }.toList()
+        }
+        assert outputFiles.contains('text.txt')
+        ['.csv', '.png', '.svg'].each { suffix -> assert outputFiles.any { it.endsWith(suffix) } }
+        println 'PASS: Groovy uses native QuPath context via MCP and produces a reopenable Workflow archive and exported results.'
 
         def realProjectFile = System.getenv('CI_ANALYSIS_SMOKE_PROJECT_COPY')
         if (realProjectFile) {

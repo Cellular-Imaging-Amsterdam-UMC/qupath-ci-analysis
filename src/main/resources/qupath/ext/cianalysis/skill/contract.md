@@ -1,9 +1,17 @@
 # QuPath CI Analysis script contract, version 1
 
-CI Analysis runs a Python (`.py`) or R (`.R`) script and passes a UTF-8 JSON request
-as its first argument. Read it from `sys.argv[1]` in Python or
-`commandArgs(trailingOnly = TRUE)[1]` in R. The request's parent serves as the run directory. Read input assets
-relative to that directory. Write results in its existing `output/` folder.
+CI Analysis passes a UTF-8 JSON request as the first argument to a Python (`.py`),
+R (`.R`), or native QuPath Groovy (`.groovy`) script. Read its path from
+`sys.argv[1]` in Python, `commandArgs(trailingOnly = TRUE)[1]` in R, or
+`args[0]` in Groovy. Resolve input and output paths relative to the request's
+parent directory. Write results in its existing `output/` folder.
+
+Groovy runs in QuPath's script engine with the standard QuPath imports and project context.
+A live-image or single-image workflow run also supplies the image to the engine. For combined
+workflow inputs, use the routed tables to select the images and measurements for the analysis.
+Stop interrupts a native run. Long-running Groovy loops should check the thread interruption flag.
+The shipped Groovy examples use `new GroovyResults(args[0])` from
+`qupath.ext.cianalysis.GroovyResults` to read tables and write plots and a result manifest.
 
 ```json
 {
@@ -22,7 +30,7 @@ for it, because a combined workflow request can contain `image_count`.
 QuPath's live tables include `Object ID`.
 Keep IDs as text. Object identifiers from a file are ordinary data.
 
-- Text comes from stdout and stderr. Use `print()` for a summary.
+- Text comes from script output and errors. Use `print()` in Python, `cat()` in R, or `println` in Groovy.
 - CSV and TSV files directly inside `output/` show as tables.
 - PNG files directly inside `output/` show as plots. Use Matplotlib's `Agg` backend in Python or `ragg` in R.
 - To offer vector export, save a UTF-8 SVG beside the PNG using the same

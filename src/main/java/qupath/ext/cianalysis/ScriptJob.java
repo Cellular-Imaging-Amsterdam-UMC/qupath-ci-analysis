@@ -2,9 +2,14 @@ package qupath.ext.cianalysis;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import qupath.lib.common.GeneralTools;
+import qupath.lib.gui.scripting.QPEx;
+import qupath.lib.gui.scripting.languages.GroovyLanguage;
+import qupath.lib.scripting.ScriptParameters;
 
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.script.ScriptException;
 
 final class ScriptJob {
     private static final int LOG_LIMIT = 96 * 1024;
@@ -23,6 +29,7 @@ final class ScriptJob {
     private boolean stableLog;
     private boolean scriptOutput;
     private Process process;
+    private Thread groovyThread;
     private String runtimeVersion;
 
     AnalysisResults run(ScriptLanguage.Runtime runtime, String source, AnalysisInput input) throws IOException, InterruptedException {
@@ -55,11 +62,15 @@ final class ScriptJob {
             append("Running " + language + "…" + System.lineSeparator());
             int exit;
             try (var text = capturedText == null ? null : Files.newBufferedWriter(capturedText, StandardCharsets.UTF_8)) {
-                exit = execute(runtime, run.path(), List.of(script.toString(), run.path().resolve("request.json").toString()), line -> {
+                var requestPath = run.path().resolve("request.json");
+                ProcessOutput output = line -> {
                     if (!line.isBlank()) scriptOutput = true;
                     if (text != null) text.write(line);
                     append(line);
-                });
+                };
+                exit = language.runsInQuPath()
+                        ? executeGroovy(script, source, requestPath, input, output)
+                        : execute(runtime, run.path(), List.of(script.toString(), requestPath.toString()), output);
             }
             checkCancelled();
             if (exit != 0)
@@ -89,6 +100,7 @@ final class ScriptJob {
                     for package in ("numpy", "pandas", "matplotlib"):
                         print(f"{package}: {version(package)}")
                     """;
+                case GROOVY -> throw new IllegalArgumentException("QuPath provides the Groovy runtime.");
                 case R -> """
                     cat(R.version.string, "\\n")
                     for (package in c("jsonlite", "readr", "dplyr", "ggplot2", "ragg", "svglite")) {
@@ -111,6 +123,8 @@ final class ScriptJob {
     }
 
     private String runtimeVersion(ScriptLanguage.Runtime runtime, Path folder) throws InterruptedException {
+        if (runtime.language().runsInQuPath())
+            return "QuPath " + GeneralTools.getVersion() + " · Groovy";
         if (runtimeVersion == null) {
             var captured = new StringBuilder();
             try {
@@ -168,6 +182,39 @@ final class ScriptJob {
         }
     }
 
+    private int executeGroovy(Path script, String source, Path request, AnalysisInput input, ProcessOutput output)
+            throws IOException, InterruptedException {
+        var writer = new Writer() {
+            @Override
+            public void write(char[] chars, int offset, int length) throws IOException {
+                output.accept(new String(chars, offset, length));
+            }
+
+            @Override public void flush() {}
+            @Override public void close() {}
+        };
+        synchronized (this) {
+            checkCancelled();
+            groovyThread = Thread.currentThread();
+        }
+        try {
+            GroovyLanguage.getInstance().execute(ScriptParameters.builder()
+                    .setFile(script.toFile()).setScript(source).setArgs(new String[]{request.toString()})
+                    .setProject(input.project).setImageData(input.image == null ? null : input.image.data())
+                    .setDefaultImports(QPEx.getCoreClasses()).setDefaultStaticImports(List.of(QPEx.class))
+                    .setWriter(writer).setErrorWriter(writer).doUpdateHierarchy(false).build());
+            return 0;
+        } catch (ScriptException error) {
+            checkCancelled();
+            output.accept(describe(error) + System.lineSeparator());
+            return 1;
+        } finally {
+            synchronized (this) {
+                groovyThread = null;
+            }
+        }
+    }
+
     private int execute(ProcessBuilder builder, ProcessOutput output) throws IOException, InterruptedException {
         Process current;
         synchronized (this) {
@@ -199,6 +246,8 @@ final class ScriptJob {
         Process running;
         synchronized (this) {
             running = process;
+            if (groovyThread != null)
+                groovyThread.interrupt();
         }
         if (running != null)
             Thread.ofVirtual().name("ci-analysis-stop").start(() -> terminate(running));

@@ -24,6 +24,7 @@ dependencies {
         compileOnly("com.google.code.gson:gson:2.13.2")
         compileOnly("net.java.dev.jna:jna:5.17.0")
         compileOnly("org.fxmisc.richtext:richtextfx:0.11.7")
+        compileOnly("org.jfree:org.jfree.svg:5.0.6")
         compileOnly("org.slf4j:slf4j-api:2.0.17")
         for (module in listOf("base", "graphics", "controls", "swing")) {
             compileOnly("org.openjfx:javafx-$module:25.0.2:linux")

@@ -1,6 +1,6 @@
 ---
 name: qupath-ci-analysis
-description: Create, edit, or troubleshoot Python and R scripts for QuPath CI Analysis measurement tables, plots, and QuPath image overlays.
+description: Create, edit, or troubleshoot Python, R, and QuPath Groovy scripts for QuPath CI Analysis measurement tables, plots, and QuPath image overlays.
 metadata:
   version: "0.1.0"
 ---
@@ -8,10 +8,10 @@ metadata:
 # QuPath CI Analysis
 
 Use [the version 1 script contract](references/contract.md) and the matching
-[Python starter](scripts/new-analysis.py) or [R starter](scripts/new-analysis.R).
+[Python starter](scripts/new-analysis.py), [R starter](scripts/new-analysis.R), or [QuPath Groovy starter](scripts/new-analysis.groovy).
 
-1. Write a Python or R script in the requested language. Give it a descriptive
-   filename ending in `.py` or `.R` and put editable settings at the top.
+1. Write a Python, R, or QuPath Groovy script in the requested language. Give it a descriptive
+   filename ending in `.py`, `.R`, or `.groovy` and put editable settings at the top.
 2. Read the first command-line argument as the path to the JSON request.
 3. Use the source keys and exact measurement names supplied by the user.
    Ask for the column name or units when required for the analysis.

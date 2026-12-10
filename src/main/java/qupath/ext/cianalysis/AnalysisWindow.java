@@ -65,12 +65,24 @@ final class AnalysisWindow {
     private static final String STARTER = AnalysisAssets.text("measurement-summary.py");
     private static final String PYTHON_TEMPLATE = AnalysisAssets.text("new-analysis.py");
     private static final String R_TEMPLATE = AnalysisAssets.text("new-analysis.R");
+    private static final String GROOVY_TEMPLATE = AnalysisAssets.text("new-analysis.groovy");
     private static final StringProperty PYTHON = PathPrefs.createPersistentPreference("ciAnalysisPythonExecutable", "");
     private static final StringProperty RSCRIPT = PathPrefs.createPersistentPreference("ciAnalysisRscriptExecutable", "");
 
     static String preferredExecutable(ScriptLanguage language) {
-        return (language == ScriptLanguage.R ? RSCRIPT : PYTHON).get();
+        return switch (language) {
+            case PYTHON -> PYTHON.get();
+            case R -> RSCRIPT.get();
+            case GROOVY -> "";
+        };
     }
+    static String workflowExecutable(ScriptLanguage language, com.google.gson.JsonObject settings) {
+        if (language.runsInQuPath()) return "";
+        var preference = preferredExecutable(language);
+        var configured = AnalysisResults.string(settings, language.settingsKey(), preference);
+        return language == ScriptLanguage.R && configured.isBlank() ? preference : configured;
+    }
+
     private final QuPathGUI qupath;
     private final boolean workflowMode;
     private final boolean workflowTables;
@@ -145,7 +157,7 @@ final class AnalysisWindow {
         pythonSetting = workflowMode ? new javafx.beans.property.SimpleStringProperty(
                 AnalysisResults.string(workflowSettings, "python", PYTHON.get())) : PYTHON;
         rSetting = workflowMode ? new javafx.beans.property.SimpleStringProperty(
-                AnalysisResults.string(workflowSettings, "rscript", RSCRIPT.get())) : RSCRIPT;
+                workflowExecutable(ScriptLanguage.R, workflowSettings)) : RSCRIPT;
         output = workflowMode ? null : new OutputPane(stage, qupath, files, this::message);
         stage.initOwner(owner);
         stage.setTitle(CIAnalysisExtension.NAME + (workflowMode ? " · Workflow settings" : ""));
@@ -216,8 +228,8 @@ final class AnalysisWindow {
             var filename = AnalysisResults.string(workflowSettings, "scriptName",
                     workflowSettings.has("script") ? "analysis.py" : "measurement-summary.py");
             workflowScriptName.setText(filename);
-            var template = ScriptLanguage.ofFilename(filename).orElse(ScriptLanguage.PYTHON) == ScriptLanguage.R
-                    ? R_TEMPLATE : STARTER;
+            var language = ScriptLanguage.ofFilename(filename).orElse(ScriptLanguage.PYTHON);
+            var template = language == ScriptLanguage.PYTHON ? STARTER : template(language);
             loadScript(null, filename, AnalysisResults.string(workflowSettings, "script", template));
             message("One script runs over measurements from all images routed to this step.");
         } else restoreProjectScript();
@@ -240,7 +252,7 @@ final class AnalysisWindow {
             return;
         }
         var filename = workflowScriptName.getText().strip();
-        if (!filename.matches("(?i)[\\p{L}\\p{N}_-][\\p{L}\\p{N} _.-]{0,76}\\.(?:py|r)")
+        if (!filename.matches("(?i)[\\p{L}\\p{N}_-][\\p{L}\\p{N} _.-]{0,76}\\.(?:py|r|groovy)")
                 || ScriptLanguage.ofFilename(filename).orElse(null) != editor.language()) {
             message("Enter a filename ending in " + editor.language().suffix() + ", without a folder.");
             workflowScriptName.requestFocus();
@@ -317,7 +329,7 @@ final class AnalysisWindow {
         }
         setLanguage(language);
         if (workflowMode) {
-            var name = workflowScriptName.getText().replaceFirst("(?i)\\.(py|r)$", "");
+            var name = workflowScriptName.getText().replaceFirst("(?i)\\.(py|r|groovy)$", "");
             workflowScriptName.setText((name.isBlank() ? "analysis" : name) + language.suffix());
         }
         updateScriptName();
@@ -335,21 +347,42 @@ final class AnalysisWindow {
 
     private void newScript(ScriptLanguage language) {
         var filename = "analysis" + language.suffix();
-        loadScript(null, filename, language == ScriptLanguage.R ? R_TEMPLATE : PYTHON_TEMPLATE);
+        loadScript(null, filename, template(language));
         if (workflowMode)
             workflowScriptName.setText(filename);
         message("New " + language + " script. Review the template and its measurements before running.");
     }
 
+    private static String template(ScriptLanguage language) {
+        return switch (language) {
+            case PYTHON -> PYTHON_TEMPLATE;
+            case R -> R_TEMPLATE;
+            case GROOVY -> GROOVY_TEMPLATE;
+        };
+    }
+
     private MenuButton examples() {
         var menu = CiUi.menu("Start from Example");
         menu.setId("analysis-examples");
-        addExample(menu, "Measurement summary", "measurement-summary.py", STARTER);
-        addExample(menu, "Mean intensity by annotation", "annotation-intensity.py");
-        addExample(menu, "Counts by classification", "counts-by-class.py");
-        addExample(menu, "Two-channel scatter", "channel-scatter.py");
-        addExample(menu, "Classification overlays", "class-overlays.py");
+        populateExamples(menu);
+        scriptLanguage.valueProperty().addListener((value, before, after) -> populateExamples(menu));
         return menu;
+    }
+
+    private void populateExamples(MenuButton menu) {
+        menu.getItems().clear();
+        if (editor.language() == ScriptLanguage.R) {
+            addExample(menu, "Measurement summary", "measurement-summary.R", R_TEMPLATE);
+            return;
+        }
+        var language = editor.language();
+        var suffix = language.suffix();
+        addExample(menu, "Measurement summary", "measurement-summary" + suffix,
+                language == ScriptLanguage.PYTHON ? STARTER : GROOVY_TEMPLATE);
+        addExample(menu, "Mean intensity by annotation", "annotation-intensity" + suffix);
+        addExample(menu, "Counts by classification", "counts-by-class" + suffix);
+        addExample(menu, "Two-channel scatter", "channel-scatter" + suffix);
+        addExample(menu, "Classification overlays", "class-overlays" + suffix);
     }
 
     private void addExample(MenuButton menu, String title, String resource) {
@@ -524,7 +557,7 @@ final class AnalysisWindow {
         if (source.getValue() == InputMode.FILE) {
             if (measurementFile == null)
                 throw new IOException("Choose a measurement file first.");
-            return AnalysisInput.fromFile(measurementFile, separator.getValue());
+            return AnalysisInput.fromFile(measurementFile, separator.getValue(), qupath.getProject());
         }
         return AnalysisInput.fromViewer(qupath, annotations.isSelected(), detections.isSelected(), selected.isSelected(), watch);
     }
@@ -562,7 +595,7 @@ final class AnalysisWindow {
                         requireReady(code);
                         var runtime = runtime(editor.language());
                         launch(scriptLabel() + " · " + images.size() + " project images", RunMode.BATCH,
-                                current -> BatchAnalysis.run(current, runtime, code, project.getPath(),
+                                current -> BatchAnalysis.run(current, runtime, code, project,
                                         images, useAnnotations, useDetections),
                                 (state, results, messages) -> {});
                     } catch (IOException | RuntimeException error) {
@@ -709,7 +742,7 @@ final class AnalysisWindow {
                 throw new IOException("Scripts in the editor can be up to 2 MiB.");
             var filename = path.getFileName().toString();
             if (ScriptLanguage.ofFilename(filename).isEmpty())
-                throw new IOException("Choose a .py or .R script.");
+                throw new IOException("Choose a .py, .R, or .groovy script.");
             loadScript(saved, filename, readUtf8Script(path));
             if (workflowMode) workflowScriptName.setText(path.getFileName().toString());
             if (saved == null) {
@@ -820,9 +853,10 @@ final class AnalysisWindow {
         var chooser = new FileChooser();
         chooser.setTitle(title);
         chooser.getExtensionFilters().addAll(
-                new FileChooser.ExtensionFilter("Analysis scripts", "*.py", "*.PY", "*.R", "*.r"),
+                new FileChooser.ExtensionFilter("Analysis scripts", "*.py", "*.PY", "*.R", "*.r", "*.groovy", "*.GROOVY"),
                 new FileChooser.ExtensionFilter("Python scripts", "*.py", "*.PY"),
-                new FileChooser.ExtensionFilter("R scripts", "*.R", "*.r"));
+                new FileChooser.ExtensionFilter("R scripts", "*.R", "*.r"),
+                new FileChooser.ExtensionFilter("QuPath Groovy scripts", "*.groovy", "*.GROOVY"));
         return chooser;
     }
 
@@ -898,7 +932,11 @@ final class AnalysisWindow {
     }
 
     private ScriptLanguage.Runtime runtime(ScriptLanguage language) throws IOException {
-        return language.runtime((language == ScriptLanguage.R ? rSetting : pythonSetting).get());
+        return language.runtime(switch (language) {
+            case PYTHON -> pythonSetting.get();
+            case R -> rSetting.get();
+            case GROOVY -> "";
+        });
     }
 
     ReadOnlyStringProperty mcpStatusProperty() {
@@ -944,7 +982,7 @@ final class AnalysisWindow {
         if (sources.contains("file") || (sources.isEmpty() && source.getValue() == InputMode.FILE)) {
             if (measurementFile == null)
                 throw new IOException("Choose a measurement file in CI Analysis first.");
-            return AnalysisInput.fromFile(measurementFile, separator.getValue());
+            return AnalysisInput.fromFile(measurementFile, separator.getValue(), qupath.getProject());
         }
         return AnalysisInput.fromViewer(qupath,
                 sources.isEmpty() ? annotations.isSelected() : sources.contains("annotations"),

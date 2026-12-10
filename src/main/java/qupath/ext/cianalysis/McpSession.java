@@ -31,7 +31,7 @@ final class McpSession implements AutoCloseable {
     private static final Gson GSON = new Gson();
     private static final int SCRIPT_BYTES = 512 * 1024;
     private static final int HISTORY_LIMIT = 32;
-    private static final Pattern SCRIPT_NAME = Pattern.compile("[\\p{L}\\p{N}_][\\p{L}\\p{N} _.()\\-]{0,119}\\.(?:[pP][yY]|[rR])");
+    private static final Pattern SCRIPT_NAME = Pattern.compile("[\\p{L}\\p{N}_][\\p{L}\\p{N} _.()\\-]{0,119}\\.(?:[pP][yY]|[rR]|(?i:groovy))");
     private static final Pattern DEVICE_NAME = Pattern.compile("(?i)(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\\..*)?");
     private final AnalysisWindow window;
     private final Path directory;
@@ -272,7 +272,7 @@ final class McpSession implements AutoCloseable {
     private static String name(JsonObject args) {
         var name = required(args, "name");
         if (!validName(name))
-            throw new IllegalArgumentException("Use a simple .py or .R filename in the project's pythonscripts folder.");
+            throw new IllegalArgumentException("Use a simple .py, .R, or .groovy filename in the project's pythonscripts folder.");
         return name;
     }
 
@@ -347,8 +347,9 @@ final class McpSession implements AutoCloseable {
     private record Completed(Status status, AnalysisResults results, String messages) {}
 
     private static final String CONTRACT = """
-            Use a .py file for Python or a .R file for R, and use the column names returned here verbatim.
-            Read the JSON request path from sys.argv[1] in Python or commandArgs(trailingOnly = TRUE)[1] in R.
+            Use a .py file for Python, a .R file for R, or a .groovy file for native QuPath Groovy.
+            Use the exact column names returned here.
+            Read the JSON request path from sys.argv[1] in Python, commandArgs(trailingOnly = TRUE)[1] in R, or args[0] in Groovy.
             For each requested source, read its relative path from request["sources"] with its delimiter and encoding.
             Resolve paths relative to the request's parent. Print text or write CSV/TSV and PNG plots into output/.
             output/results.json v1 supports kind table, plot, image (PNG), and qupath_image (QuPath-rendered crop).

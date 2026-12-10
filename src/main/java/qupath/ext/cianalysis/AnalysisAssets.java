@@ -34,6 +34,9 @@ final class AnalysisAssets {
                 copy(out, "measurement-summary.py", "scripts/measurement-summary.py");
                 copy(out, "new-analysis.py", "scripts/new-analysis.py");
                 copy(out, "new-analysis.R", "scripts/new-analysis.R");
+                copy(out, "new-analysis.groovy", "scripts/new-analysis.groovy");
+                for (var example : java.util.List.of("annotation-intensity", "counts-by-class", "channel-scatter", "class-overlays"))
+                    copy(out, "examples/" + example + ".groovy", "scripts/" + example + ".groovy");
             }
         });
     }

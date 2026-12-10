@@ -9,6 +9,7 @@ import qupath.lib.gui.viewer.QuPathViewer;
 import qupath.lib.images.ImageData;
 import qupath.lib.objects.PathObject;
 import qupath.lib.objects.hierarchy.events.PathObjectHierarchyListener;
+import qupath.lib.projects.Project;
 import qupath.lib.projects.ProjectImageEntry;
 import qupath.lib.roi.interfaces.ROI;
 
@@ -38,13 +39,15 @@ final class AnalysisInput implements AutoCloseable {
     private final AtomicBoolean changed = new AtomicBoolean();
     final String label;
     final LiveImage image;
+    final Project<BufferedImage> project;
 
     private AnalysisInput(String label, Path file, DelimitedText.Separator separator,
-                          LiveImage image, List<ObjectTable> tables, boolean selectedOnly, boolean watchChanges) {
+                          LiveImage image, Project<BufferedImage> project, List<ObjectTable> tables, boolean selectedOnly, boolean watchChanges) {
         this.label = label;
         this.file = file;
         this.separator = separator;
         this.image = image;
+        this.project = project;
         this.tables = tables;
         this.selectedOnly = selectedOnly;
         listener = watchChanges && image != null ? event -> changed.set(true) : null;
@@ -52,8 +55,8 @@ final class AnalysisInput implements AutoCloseable {
             image.data().getHierarchy().addListener(listener);
     }
 
-    static AnalysisInput fromFile(Path file, DelimitedText.Separator separator) {
-        return new AnalysisInput(file.getFileName().toString(), file, separator, null, List.of(), false, false);
+    static AnalysisInput fromFile(Path file, DelimitedText.Separator separator, Project<BufferedImage> project) {
+        return new AnalysisInput(file.getFileName().toString(), file, separator, null, project, List.of(), false, false);
     }
 
     static AnalysisInput fromViewer(QuPathGUI qupath, boolean annotations, boolean detections,
@@ -69,17 +72,26 @@ final class AnalysisInput implements AutoCloseable {
         var projectPath = project == null ? null : project.getPath();
         var image = new LiveImage(data, label, viewer.getZPosition(), viewer.getTPosition(), settings,
                 projectPath, entry == null ? null : entry.getID(), data.getServerPath());
-        return fromImage(image, annotations, detections, selected, watchChanges, watchChanges);
+        return fromImage(image, project, annotations, detections, selected, watchChanges, watchChanges);
     }
 
-    static AnalysisInput fromProjectEntry(Path projectPath, ProjectImageEntry<BufferedImage> entry,
+    static AnalysisInput fromProjectEntry(Project<BufferedImage> project, ProjectImageEntry<BufferedImage> entry,
                                           ImageData<BufferedImage> data, boolean annotations, boolean detections)
             throws IOException {
-        var image = new LiveImage(data, entry.getImageName(), 0, 0, null, projectPath, entry.getID(), data.getServerPath());
-        return fromImage(image, annotations, detections, false, true, false);
+        var image = new LiveImage(data, entry.getImageName(), 0, 0, null, project.getPath(), entry.getID(), data.getServerPath());
+        return fromImage(image, project, annotations, detections, false, true, false);
     }
 
-    private static AnalysisInput fromImage(LiveImage image, boolean annotations, boolean detections,
+    static AnalysisInput fromExample(Project<BufferedImage> project, ImageData<BufferedImage> data, boolean annotations)
+            throws IOException {
+        if (data == null) throw new IOException("Choose a workflow example image to preview the plot.");
+        var entry = project == null ? null : project.getEntry(data);
+        var image = new LiveImage(data, entry == null ? data.getServer().getMetadata().getName() : entry.getImageName(),
+                0, 0, null, project == null ? null : project.getPath(), entry == null ? null : entry.getID(), data.getServerPath());
+        return fromImage(image, project, annotations, !annotations, false, false, false);
+    }
+
+    private static AnalysisInput fromImage(LiveImage image, Project<BufferedImage> project, boolean annotations, boolean detections,
                                            boolean selected, boolean captureRois, boolean watchChanges) throws IOException {
         if (!annotations && !detections)
             throw new IOException("Choose Annotations, Detections, or both.");
@@ -93,7 +105,7 @@ final class AnalysisInput implements AutoCloseable {
         if (detections)
             tables.add(table("detections", selected ? selection.stream().filter(PathObject::isDetection).toList()
                     : hierarchy.getDetectionObjects(), selected, captureRois));
-        return new AnalysisInput(image.name(), null, null, image, List.copyOf(tables), selected, watchChanges);
+        return new AnalysisInput(image.name(), null, null, image, project, List.copyOf(tables), selected, watchChanges);
     }
 
     private static ObjectTable table(String source, Collection<PathObject> objects, boolean selected, boolean captureRois)
@@ -115,8 +127,8 @@ final class AnalysisInput implements AutoCloseable {
         JsonObject write(Path root, ScriptJob job) throws IOException, InterruptedException;
     }
 
-    static AnalysisInput snapshot(String label, Snapshot snapshot) {
-        var input = new AnalysisInput(label, null, null, null, List.of(), false, false);
+    static AnalysisInput snapshot(String label, Project<BufferedImage> project, Snapshot snapshot) {
+        var input = new AnalysisInput(label, null, null, null, project, List.of(), false, false);
         input.snapshot = snapshot;
         return input;
     }

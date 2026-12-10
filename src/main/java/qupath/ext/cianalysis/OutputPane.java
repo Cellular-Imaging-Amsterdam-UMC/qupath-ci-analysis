@@ -137,6 +137,16 @@ final class OutputPane extends VBox {
         }
     }
 
+    void selectPlot(String fileStem) {
+        plots.items.getItems().stream().filter(item -> item.path() != null).filter(item -> {
+            var name = item.path().getFileName().toString();
+            return name.startsWith(fileStem + ".") || name.startsWith(fileStem + "-");
+        }).findFirst().ifPresent(item -> {
+            plots.items.getSelectionModel().select(item);
+            tabs.getSelectionModel().select(plots.tab);
+        });
+    }
+
     void clear() {
         var previous = results;
         results = null;

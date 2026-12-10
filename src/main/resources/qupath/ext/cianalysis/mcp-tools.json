@@ -51,7 +51,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "A .py or .R filename from the active project's pythonscripts directory."
+          "description": "A .py, .R, or .groovy filename from the active project's pythonscripts directory."
         }
       },
       "required": [
@@ -66,13 +66,13 @@
   },
   {
     "name": "write_script",
-    "description": "Save a new or edited Python or R script in the active QuPath project.",
+    "description": "Save a new or edited Python, R, or QuPath Groovy script in the active QuPath project.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
-          "description": "A .py or .R filename from the active project's pythonscripts directory."
+          "description": "A .py, .R, or .groovy filename from the active project's pythonscripts directory."
         },
         "source": {
           "type": "string",
@@ -96,7 +96,7 @@
   },
   {
     "name": "request_run",
-    "description": "Start a saved Python or R script immediately in the QuPath project while Local MCP is enabled. Supply either a saved script name or the request_id from write_script.",
+    "description": "Start a saved Python, R, or QuPath Groovy script immediately in the QuPath project while Local MCP is enabled. Supply either a saved script name or the request_id from write_script.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -106,7 +106,7 @@
         },
         "name": {
           "type": "string",
-          "description": "A .py or .R filename from the active project's pythonscripts directory."
+          "description": "A .py, .R, or .groovy filename from the active project's pythonscripts directory."
         },
         "revision": {
           "type": "string",

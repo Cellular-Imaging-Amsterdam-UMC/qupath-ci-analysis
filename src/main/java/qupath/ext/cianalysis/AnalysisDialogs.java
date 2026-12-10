@@ -144,7 +144,7 @@ final class AnalysisDialogs {
         var row = new HBox(8, executable, browse);
         row.setAlignment(Pos.CENTER_LEFT);
         var test = CiUi.button("Test " + language);
-        var info = new Label("Leave the path empty to use the Standalone Full runtime.");
+        var info = new Label(automaticRuntimeHint(language));
         info.setWrapText(true);
         info.setId("analysis-" + language.settingsKey() + "-status");
         var runningTest = new java.util.concurrent.atomic.AtomicReference<ScriptJob>();
@@ -180,6 +180,14 @@ final class AnalysisDialogs {
         });
         return new RuntimeControls(language, executable, info, runningTest,
                 new VBox(7, new Label(language.executableLabel() + " executable"), row, test, info));
+    }
+
+    private static String automaticRuntimeHint(ScriptLanguage language) {
+        try {
+            return "Automatic runtime: " + language.runtime("").executable();
+        } catch (IOException error) {
+            return "Choose an executable, or leave this empty to use the Standalone Full runtime.";
+        }
     }
 
     private record RuntimeControls(ScriptLanguage language, TextField executable, Label info,

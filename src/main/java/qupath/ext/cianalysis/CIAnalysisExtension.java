@@ -43,9 +43,11 @@ public final class CIAnalysisExtension implements QuPathExtension {
                 window = new AnalysisWindow(qupath, () -> window = null);
             window.show();
         });
+        var interactive = CiUi.item("Interactive Analysis…");
+        interactive.setOnAction(event -> InteractiveAnalysisWindow.show(qupath));
         var export = CiUi.item("Export project data…");
         export.setOnAction(event -> ProjectExport.show(qupath, qupath.getStage()));
-        menu.getItems().addAll(open, export);
+        menu.getItems().addAll(open, interactive, export);
         Thread.ofVirtual().name("ci-analysis-cleanup").start(RunFiles::cleanStale);
     }
 
@@ -56,7 +58,7 @@ public final class CIAnalysisExtension implements QuPathExtension {
 
     @Override
     public String getDescription() {
-        return "Run Python or R on QuPath measurements and inspect tables, plots, and images with overlays.";
+        return "Run Python, R, or QuPath Groovy on QuPath measurements and inspect tables, plots, and images with overlays.";
     }
 
     @Override

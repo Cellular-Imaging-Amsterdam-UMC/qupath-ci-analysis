@@ -1,17 +1,17 @@
 ---
 name: qupath-ci-analysis
-description: Analyze QuPath object measurements with Python or R and review result tables, plots and overlays.
+description: Analyze QuPath object measurements with Python, R, or QuPath Groovy and review result tables, plots and overlays.
 ---
 
 # Analysis
 
 Call `get_context` for the active sources and exact column names. Use `read_script` to obtain the current revision before editing an existing script. Use `write_script`, `request_run`, `get_status` and `get_results` to save and inspect the run. Read individual output items with `read_result`.
 
-In a workflow, `annotations` and `detections` select object sources and `script` contains the script source. A multi-image workflow request contains merged tables with `Project Image` and `Project Entry ID`. Read the request path from `sys.argv[1]` in Python or `commandArgs(trailingOnly = TRUE)[1]` in R. Resolve all measurement paths relative to that request. For a single-image overlay follow the contract returned by `get_context`.
+In a workflow, `annotations` and `detections` select object sources and `script` contains the script source. A multi-image workflow request contains merged tables with `Project Image` and `Project Entry ID`. Read the request path from `sys.argv[1]` in Python, `commandArgs(trailingOnly = TRUE)[1]` in R, or `args[0]` in QuPath Groovy. Resolve all measurement paths relative to that request. For a single-image overlay follow the contract returned by `get_context`.
 
 A Results connection from CI Confluence adds field and well confluence tables to the request. For example, a step named `confluence` supplies the source keys `confluence_confluence_fields` and `confluence_confluence_wells`. Keep the acquisition time and replicate columns when summarizing coverage. Image inputs are optional when there are connected result tables.
 
-Give each new script a descriptive filename ending in `.py` for Python or `.R` for R.
+Give each new script a descriptive filename ending in `.py` for Python, `.R` for R, or `.groovy` for QuPath Groovy. Use `GroovyResults` from `qupath.ext.cianalysis` for the same table, plot and overlay contract in Groovy.
 For `write_script`, use that filename. For a workflow Analysis step, set `settings.scriptName` to it.
 For each plot, save PNG and SVG with the same stem, or declare the vector file with `svg` in `results.json`.
 

@@ -90,7 +90,7 @@ final class AiHelpDialog {
         openMcp.setOnAction(event -> window.showMcpDialog());
 
         var title = label("Connect your AI assistant", "analysis-title");
-        var intro = label("Create and run Python or R analyses for your QuPath project.", "analysis-muted");
+        var intro = label("Create and run Python, R, or QuPath Groovy analyses for your QuPath project.", "analysis-muted");
         var hero = new HBox(12, CIAnalysisExtension.Icon.view(36), new VBox(3, title, intro));
         hero.setAlignment(Pos.CENTER_LEFT);
         var header = new VBox(12, hero, connection);

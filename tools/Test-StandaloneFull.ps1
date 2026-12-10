@@ -46,7 +46,9 @@ $env:QUPATH_BASE = $standalone
 $python = Join-Path $standalone 'PythonEnvs\qupathenv'
 $env:QUPATH_FULL_PYTHON = Join-Path $python 'python.exe'
 $rscript = Join-Path $standalone 'REnvs\qupath-r\bin\Rscript.exe'
-$env:QUPATH_FULL_RSCRIPT = if (Test-Path -LiteralPath $rscript -PathType Leaf) { $rscript } else { $null }
+$env:CI_ANALYSIS_TEST_RSCRIPT = if (Test-Path -LiteralPath $rscript -PathType Leaf) { $rscript } else { $null }
+# Test discovery when QuPath was launched without the dedicated R override.
+$env:QUPATH_FULL_RSCRIPT = $null
 $env:PATH = "$python;$python\Library\bin;$python\Scripts;$env:PATH"
 $userPath = Join-Path $standalone 'QuPathExtensions'
 $extensions = Join-Path $userPath 'extensions'
@@ -71,7 +73,8 @@ if (-not (Test-Path -LiteralPath $installed -PathType Leaf) -or
     (Get-FileHash -LiteralPath $jarPath).Hash -ne (Get-FileHash -LiteralPath $installed).Hash) {
     throw 'Install the exact test JAR in the Standalone Full extension folder or pass -Install.'
 }
-$console = Join-Path $standalone 'QuPath-v0.7.0-Windows\QuPath-0.7.0 (console).exe'
+$console = Join-Path $standalone 'QuPath-v0.7.1-Windows\QuPath-0.7.1 (console).exe'
+if (!(Test-Path -LiteralPath $console)) { $console = Join-Path $standalone 'QuPath-v0.7.0-Windows\QuPath-0.7.0 (console).exe' }
 $profile = "-Dqupath.prefs.name=io.github.qupath/ci-analysis-$($work.Name)"
 $javaTmp = "-Djava.io.tmpdir=$($work.FullName)"
 $env:CI_ANALYSIS_TEST_MCP = Join-Path $work.FullName 'MCP Session'

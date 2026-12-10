@@ -1,0 +1,235 @@
+package qupath.ext.cianalysis;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import qupath.lib.color.ColorMaps;
+import qupath.lib.gui.measure.ObservableMeasurementTableData;
+import qupath.lib.images.ImageData;
+import qupath.lib.objects.PathObject;
+import qupath.lib.projects.Project;
+import qupath.lib.projects.ProjectImageEntry;
+
+import java.awt.image.BufferedImage;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BiConsumer;
+
+final class InteractiveCharts {
+    static final Gson JSON = new Gson();
+    static final int MAX_PLOTS = 24;
+
+    enum Plot {
+        HISTOGRAM("Histogram"), BOX("Box plot"), VIOLIN("Violin plot"), BAR("Bar chart"),
+        SCATTER("2D scatter plot"), DENSITY("2D density plot"), SPATIAL("Spatial measurement maps");
+        private final String label;
+        Plot(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+        boolean needsY() { return this == SCATTER || this == DENSITY; }
+        boolean usesBins() { return this == HISTOGRAM || this == DENSITY; }
+    }
+
+    enum Group {
+        NONE("None"), CLASS("Classification"), IMAGE("Image");
+        private final String label;
+        Group(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+    }
+
+    enum Summary {
+        COUNT("Object count"), MEAN("Mean"), MEDIAN("Median");
+        private final String label;
+        Summary(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+    }
+
+    record Settings(Plot plot, boolean annotations, String x, String y, Group group, Summary summary,
+                    int bins, String title, int z, int t, List<String> classes, String lut,
+                    Double displayMin, Double displayMax, boolean excludeOutside, Double opacity) {
+        Settings {
+            if (plot == null || group == null || summary == null)
+                throw new IllegalArgumentException("Select a plot type, grouping and statistic.");
+            x = x == null ? "" : x.strip();
+            y = y == null ? "" : y.strip();
+            title = title == null ? "" : title.strip();
+            classes = classes == null ? List.of() : List.copyOf(classes);
+            if (classes.size() > 1 && group == Group.NONE) group = Group.CLASS;
+            lut = lut == null || lut.isBlank() ? ColorMaps.getDefaultColorMap().getName() : lut;
+            if (opacity == null) opacity = 0.65;
+            if (bins < 5 || bins > 150) throw new IllegalArgumentException("Choose 5 to 150 bins.");
+            if (z < 1 || t < 1) throw new IllegalArgumentException("Z and timepoint start at 1.");
+            if (plot != Plot.SPATIAL && needsX(plot, summary) && x.isBlank()) throw new IllegalArgumentException("Select a measurement.");
+            if (plot.needsY() && (y.isBlank() || x.equals(y)))
+                throw new IllegalArgumentException("Select two different measurements.");
+            if (plot == Plot.SPATIAL) {
+                if (!ColorMaps.getColorMaps().containsKey(lut)) throw new IllegalArgumentException("Unknown QuPath LUT: " + lut);
+                if (displayMin != null && !Double.isFinite(displayMin) || displayMax != null && !Double.isFinite(displayMax)
+                        || displayMin != null && displayMax != null && displayMin.doubleValue() == displayMax.doubleValue())
+                    throw new IllegalArgumentException("Enter different finite display limits, or leave them blank for automatic scaling.");
+                if (!Double.isFinite(opacity) || opacity < 0 || opacity > 1)
+                    throw new IllegalArgumentException("Opacity must be between 0 and 100%.");
+            }
+        }
+
+        static boolean needsX(Plot plot, Summary summary) { return plot != Plot.BAR || summary != Summary.COUNT; }
+        boolean needsX() { return needsX(plot, summary); }
+
+        @Override public String toString() {
+            if (!title.isEmpty()) return title;
+            return x.isEmpty() ? plot.toString() : plot + " · " + x + (plot.needsY() ? " × " + y : "");
+        }
+    }
+
+    static List<Settings> settings(JsonObject config) {
+        if (config.isEmpty()) return List.of();
+        if (!config.has("plots")) return List.of(JSON.fromJson(config, Settings.class));
+        var settings = new ArrayList<Settings>();
+        for (var item : config.getAsJsonArray("plots")) settings.add(JSON.fromJson(item, Settings.class));
+        if (settings.isEmpty() || settings.size() > MAX_PLOTS)
+            throw new IllegalArgumentException("Add 1 to " + MAX_PLOTS + " plots.");
+        return List.copyOf(settings);
+    }
+
+    static List<String> numericNames(ImageData<BufferedImage> image, boolean annotations) {
+        if (image == null) return List.of();
+        var model = measurements(image, objects(image, annotations));
+        return model.getAllNames().stream().filter(model::isNumericMeasurement).sorted().toList();
+    }
+
+    static List<String> classNames(ImageData<BufferedImage> image, boolean annotations) {
+        return image == null ? List.of() : objects(image, annotations).stream()
+                .map(InteractiveCharts::classification).distinct().sorted().toList();
+    }
+
+    static String classification(PathObject object) {
+        return object.getPathClass() == null ? "Unclassified" : object.getPathClass().toString();
+    }
+
+    private static List<PathObject> objects(ImageData<BufferedImage> image, boolean annotations) {
+        var hierarchy = image.getHierarchy();
+        return List.copyOf(annotations ? hierarchy.getAnnotationObjects() : hierarchy.getDetectionObjects());
+    }
+
+    private static ObservableMeasurementTableData measurements(ImageData<BufferedImage> image, List<PathObject> objects) {
+        var model = new ObservableMeasurementTableData();
+        model.setImageData(image, objects);
+        return model;
+    }
+
+    static AnalysisResults generate(List<Settings> plots, Project<BufferedImage> project,
+            List<ProjectImageEntry<BufferedImage>> entries, AnalysisInput live, ScriptJob job,
+            String python, BiConsumer<Double, String> progress) throws IOException, InterruptedException {
+        if (plots.stream().anyMatch(plot -> plot.plot() == Plot.SPATIAL && plot.x().isBlank()))
+            throw new IllegalArgumentException("Select a measurement for the spatial measurement map in Settings.");
+        var runtime = ScriptLanguage.PYTHON.runtime(python);
+        var snapshot = AnalysisInput.snapshot("Interactive analysis", project, (root, active) ->
+                capture(plots, project, entries, live, root, active, progress));
+        try (live) {
+            var result = job.run(runtime, AnalysisAssets.text("interactive-charts.py"), snapshot);
+            if (result.exitCode() == 0 && result.items().stream().anyMatch(item -> item.error() == null && item.path() != null))
+                return result;
+            try (result) {
+                var message = result.items().stream().map(AnalysisResults.Item::error).filter(java.util.Objects::nonNull)
+                        .findFirst().orElse(job.logText());
+                throw new IOException(message.strip());
+            }
+        }
+    }
+
+    private static JsonObject capture(List<Settings> plots, Project<BufferedImage> project,
+            List<ProjectImageEntry<BufferedImage>> entries, AnalysisInput live, Path root, ScriptJob job,
+            BiConsumer<Double, String> progress) throws IOException, InterruptedException {
+        if (live == null && entries.isEmpty()) throw new IOException("Choose project images or open an image in the viewer.");
+        var directory = Files.createDirectory(root.resolve("input"));
+        var charts = new JsonArray();
+        var sources = new JsonObject();
+        int number = 0;
+        for (var settings : plots) {
+            job.checkCancelled();
+            progress.accept(0.7 * number / plots.size(), "Reading measurements · plot " + (number + 1));
+            String key = "plot-" + (++number);
+            var folder = Files.createDirectory(directory.resolve(key));
+            var rows = folder.resolve("objects.tsv");
+            var maps = new JsonArray();
+            try (var writer = Files.newBufferedWriter(rows)) {
+                DelimitedText.writeRow(writer, List.of("Image index", "Image", "Classification", "Object ID", "X", "Y",
+                        "Image X (px)", "Image Y (px)"), '\t');
+                if (live != null) {
+                    writeImage(settings, live.image.data(), live.image.name(), live, 1, folder, root, writer, maps, job);
+                } else {
+                    for (int i = 0; i < entries.size(); i++) {
+                        job.checkCancelled();
+                        var entry = entries.get(i);
+                        var image = entry.readImageData();
+                        try (var server = image.getServer()) {
+                            try (var input = settings.plot() == Plot.SPATIAL
+                                    ? AnalysisInput.fromProjectEntry(project, entry, image, settings.annotations(), !settings.annotations()) : null) {
+                                writeImage(settings, image, entry.getImageName(), input, i + 1, folder, root, writer, maps, job);
+                            }
+                        } catch (IOException | InterruptedException error) {
+                            throw error;
+                        } catch (Exception error) {
+                            throw new IOException("Could not read " + entry.getImageName(), error);
+                        }
+                    }
+                }
+            }
+            var chart = new JsonObject();
+            chart.add("config", JSON.toJsonTree(settings));
+            chart.addProperty("source", key);
+            chart.add("maps", maps);
+            charts.add(chart);
+            sources.add(key, AnalysisInput.sourceReference(rows, root, '\t', "utf-8"));
+        }
+        var request = new JsonObject();
+        request.addProperty("version", 1);
+        request.addProperty("input_label", "Interactive analysis");
+        request.add("charts", charts);
+        request.add("sources", sources);
+        progress.accept(0.75, "Generating charts");
+        return request;
+    }
+
+    private static void writeImage(Settings settings, ImageData<BufferedImage> image, String imageName, AnalysisInput background,
+            int index, Path directory, Path root, BufferedWriter writer, JsonArray maps, ScriptJob job)
+            throws IOException, InterruptedException {
+        var objects = objects(image, settings.annotations()).stream()
+                .filter(object -> settings.classes().isEmpty() || settings.classes().contains(classification(object))).toList();
+        if (objects.isEmpty()) return;
+        var spatial = settings.plot() == Plot.SPATIAL;
+        var model = settings.needsX() ? measurements(image, objects) : null;
+        boolean xAvailable = model != null && model.isNumericMeasurement(settings.x());
+        boolean yAvailable = settings.plot().needsY() && model != null && model.isNumericMeasurement(settings.y());
+        var mapped = new ArrayList<MeasurementMaps.Sample>();
+        var row = new ArrayList<String>(8);
+        for (var object : objects) {
+            job.checkCancelled();
+            double x = xAvailable ? model.getNumericValue(object, settings.x()) : Double.NaN;
+            double y = yAvailable ? model.getNumericValue(object, settings.y()) : Double.NaN;
+            if (settings.needsX() && !Double.isFinite(x) || settings.plot().needsY() && !Double.isFinite(y)) continue;
+            var roi = object.getROI();
+            var label = classification(object);
+            if (spatial) {
+                if (roi == null || roi.isEmpty() || roi.getZ() != settings.z() - 1 || roi.getT() != settings.t() - 1) continue;
+                mapped.add(new MeasurementMaps.Sample(roi, label, x));
+            }
+            row.clear();
+            row.add(Integer.toString(index));
+            row.add(imageName);
+            row.add(label);
+            row.add(object.getID().toString());
+            row.add(Double.isFinite(x) ? Double.toString(x) : "");
+            row.add(Double.isFinite(y) ? Double.toString(y) : "");
+            row.add(roi == null ? "" : Double.toString(roi.getCentroidX()));
+            row.add(roi == null ? "" : Double.toString(roi.getCentroidY()));
+            DelimitedText.writeRow(writer, row, '\t');
+        }
+        if (!mapped.isEmpty()) MeasurementMaps.render(settings, background, imageName, index, mapped, directory, root, maps, job);
+    }
+
+    private InteractiveCharts() {}
+}

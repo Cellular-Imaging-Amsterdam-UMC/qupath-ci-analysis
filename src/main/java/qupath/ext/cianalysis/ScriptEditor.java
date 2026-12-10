@@ -25,6 +25,12 @@ final class ScriptEditor extends CodeArea {
                     + "|(?<string>\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`[^`\\n]*`)"
                     + "|(?<keyword>\\b(?:if|else|repeat|while|function|for|in|next|break|TRUE|FALSE|NULL|Inf|NaN|NA)\\b)"
                     + "|(?<number>\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?L?\\b)");
+    private static final Pattern GROOVY = Pattern.compile(
+            "(?<comment>//[^\\n]*|/\\*[\\s\\S]*?\\*/)"
+                    + "|(?<string>\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*')"
+                    + "|(?<keyword>\\b(?:as|assert|break|case|catch|class|continue|def|else|false|final|finally|for|"
+                    + "if|import|in|instanceof|new|null|package|return|static|switch|throw|true|try|while)\\b)"
+                    + "|(?<number>\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b)");
     private final PauseTransition highlight = new PauseTransition(Duration.millis(100));
     private ScriptLanguage language = ScriptLanguage.PYTHON;
 
@@ -43,7 +49,7 @@ final class ScriptEditor extends CodeArea {
                 var current = getParagraph(getCurrentParagraph()).getText();
                 var preceding = current.substring(0, Math.min(getCaretColumn(), current.length()));
                 var indent = preceding.substring(0, preceding.length() - preceding.stripLeading().length());
-                if (preceding.stripTrailing().endsWith(language == ScriptLanguage.R ? "{" : ":"))
+                if (preceding.stripTrailing().endsWith(language == ScriptLanguage.PYTHON ? ":" : "{"))
                     indent += "    ";
                 replaceSelection("\n" + indent);
                 event.consume();
@@ -75,7 +81,12 @@ final class ScriptEditor extends CodeArea {
         var text = getText();
         if (text.isEmpty() || text.length() > 250_000)
             return;
-        var match = (language == ScriptLanguage.R ? R : PYTHON).matcher(text);
+        var pattern = switch (language) {
+            case PYTHON -> PYTHON;
+            case R -> R;
+            case GROOVY -> GROOVY;
+        };
+        var match = pattern.matcher(text);
         var styles = new StyleSpansBuilder<Collection<String>>();
         int offset = 0;
         while (match.find()) {
