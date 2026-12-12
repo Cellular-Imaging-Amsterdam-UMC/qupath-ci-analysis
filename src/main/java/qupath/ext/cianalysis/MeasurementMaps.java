@@ -34,7 +34,10 @@ final class MeasurementMaps {
         }
         var groups = new LinkedHashMap<String, List<Sample>>();
         for (var object : objects) {
-            var key = settings.group() == InteractiveCharts.Group.CLASS ? object.classification() : "";
+            var key = switch (settings.group()) {
+                case CLASS, GROUP_CLASS -> object.classification();
+                default -> "";
+            };
             groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(object);
         }
         var background = folder.resolve("background-" + imageIndex + ".png");

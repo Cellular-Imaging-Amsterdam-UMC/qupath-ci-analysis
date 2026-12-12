@@ -56,6 +56,8 @@ final class InteractiveAnalysisWindow {
     private final TextField title = new TextField();
     private final CheckBox allClasses = new CheckBox("All classes");
     private final ListView<String> classes = new ListView<>();
+    private final CheckBox allGroups = new CheckBox("All image groups");
+    private final ListView<String> imageGroups = new ListView<>();
     private final ListView<InteractiveCharts.Settings> plots = new ListView<>();
     private final ComboBox<String> lut = new ComboBox<>();
     private final TextField displayMin = new TextField();
@@ -137,17 +139,12 @@ final class InteractiveAnalysisWindow {
         y.setMaxWidth(Double.MAX_VALUE);
         var xField = field("Measurement", x);
         var yField = field("Y measurement", y);
+        group.setId("interactive-group-by");
         var grouping = field("Group by", group);
         var statistic = field("Bar height", summary);
         var binField = field("Bins", bins);
-        classes.setId("interactive-classes");
-        allClasses.setId("interactive-all-classes");
-        allClasses.setSelected(true);
-        classes.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
-        classes.setPrefHeight(95);
-        classes.setTooltip(new Tooltip("Hold Ctrl or Shift to select multiple classifications."));
-        classes.disableProperty().bind(allClasses.selectedProperty());
-        var classField = field("Classifications", new VBox(4, allClasses, classes));
+        var classField = filter("Classifications", "classes", allClasses, classes);
+        var groupField = filter("Image groups", "groups", allGroups, imageGroups);
         var userLuts = qupath.lib.gui.UserDirectoryManager.getInstance().getColormapsDirectoryPath();
         if (userLuts != null && java.nio.file.Files.isDirectory(userLuts)) qupath.lib.color.ColorMaps.installColorMaps(userLuts);
         lut.getItems().setAll(qupath.lib.color.ColorMaps.getColorMaps().keySet());
@@ -179,7 +176,7 @@ final class InteractiveAnalysisWindow {
         var planes = new HBox(10, field("Z slice", z), field("Timepoint", t));
         var sources = workflow ? new VBox(7, source) : new VBox(7, source, new HBox(7, choose, current));
         var form = new VBox(11, sources, list, field("Objects", objects), field("Plot type", chart),
-                xField, yField, grouping, classField, statistic, binField, planes, mapOptions, field("Title (optional)", title));
+                xField, yField, grouping, classField, groupField, statistic, binField, planes, mapOptions, field("Title (optional)", title));
         form.setPadding(new Insets(13));
         var scroll = new ScrollPane(form);
         scroll.setFitToWidth(true);
@@ -283,7 +280,9 @@ final class InteractiveAnalysisWindow {
             opacity.setValue(saved.opacity() * 100);
             excludeOutside.setSelected(saved.excludeOutside());
             allClasses.setSelected(saved.classes().isEmpty());
-            setClasses(List.copyOf(classes.getItems()), saved.classes());
+            setChoices(classes, List.copyOf(classes.getItems()), saved.classes());
+            allGroups.setSelected(saved.imageGroups().isEmpty());
+            setChoices(imageGroups, List.copyOf(imageGroups.getItems()), saved.imageGroups());
     }
 
     private void editPlots(boolean update) {
@@ -322,9 +321,15 @@ final class InteractiveAnalysisWindow {
         if (!workflow && gui.getProject() != selectedProject) selected = List.of();
         var entries = imageEntries();
         var example = workflow ? workflowImage : entries.isEmpty() ? gui.getImageData() : null;
+        var project = gui.getProject();
+        var availableGroups = entries.isEmpty()
+                ? List.of(InteractiveCharts.groupLabel(AnalysisInput.imageGroup(
+                        example == null || project == null ? null : project.getEntry(example))))
+                : entries.stream().map(AnalysisInput::imageGroup).map(InteractiveCharts::groupLabel).distinct().toList();
+        setChoices(imageGroups, availableGroups, List.copyOf(imageGroups.getSelectionModel().getSelectedItems()));
         if (workflow) {
             source.setText(entries.isEmpty() ? "Run the workflow to see the measurements from the connected steps."
-                    : entries.size() + (entries.size() == 1 ? " image" : " images") + " from the last workflow run");
+                    : entries.size() + (entries.size() == 1 ? " image" : " images") + " from the workflow");
         } else {
             source.setText(entries.isEmpty() ? (example == null ? "Open an image or choose project images."
                     : "Current image · " + gui.getDisplayedImageName(example)) : entries.size() + " saved project image(s)");
@@ -332,14 +337,13 @@ final class InteractiveAnalysisWindow {
         boolean annotations = objects.getValue() == Objects.ANNOTATIONS;
         if (entries.isEmpty()) {
             setColumns(InteractiveCharts.numericNames(example, annotations));
-            setClasses(InteractiveCharts.classNames(example, annotations), selectedClasses());
+            setChoices(classes, InteractiveCharts.classNames(example, annotations), selectedClasses());
         } else {
             executor.execute(() -> {
                 try {
                     var names = new java.util.TreeSet<String>();
                     var labels = new java.util.TreeSet<String>();
-                    var samples = workflow ? entries : List.of(entries.getFirst());
-                    for (var entry : samples) {
+                    for (var entry : entries) {
                         try (var data = entry.readImageData()) {
                             names.addAll(InteractiveCharts.numericNames(data, annotations));
                             labels.addAll(InteractiveCharts.classNames(data, annotations));
@@ -349,7 +353,7 @@ final class InteractiveAnalysisWindow {
                         if (stage.isShowing() && imageEntries().equals(entries)
                                 && annotations == (objects.getValue() == Objects.ANNOTATIONS)) {
                             setColumns(List.copyOf(names));
-                            setClasses(List.copyOf(labels), selectedClasses());
+                            setChoices(classes, List.copyOf(labels), selectedClasses());
                         }
                     });
                 } catch (Exception error) {
@@ -381,25 +385,40 @@ final class InteractiveAnalysisWindow {
         return List.copyOf(classes.getSelectionModel().getSelectedItems());
     }
 
-    private void setClasses(List<String> names, List<String> selected) {
+    private static VBox filter(String label, String id, CheckBox all, ListView<String> list) {
+        list.setId("interactive-" + id);
+        all.setId("interactive-all-" + id);
+        all.setSelected(true);
+        list.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
+        list.setPrefHeight(90);
+        list.setTooltip(new Tooltip("Hold Ctrl or Shift to select multiple items."));
+        list.disableProperty().bind(all.selectedProperty());
+        return field(label, new VBox(4, all, list));
+    }
+
+    private static void setChoices(ListView<String> list, List<String> names, List<String> selected) {
         var combined = new java.util.TreeSet<>(names);
         combined.addAll(selected);
-        classes.getItems().setAll(combined);
-        classes.getSelectionModel().clearSelection();
-        for (var label : selected) classes.getSelectionModel().select(label);
+        list.getItems().setAll(combined);
+        list.getSelectionModel().clearSelection();
+        for (var label : selected) list.getSelectionModel().select(label);
     }
 
     private InteractiveCharts.Settings read() {
         var picked = allClasses.isSelected() ? List.<String>of() : selectedClasses();
         if (!allClasses.isSelected() && picked.isEmpty())
             throw new IllegalArgumentException("Select classifications or enable All classes.");
+        var groups = allGroups.isSelected() ? List.<String>of()
+                : List.copyOf(imageGroups.getSelectionModel().getSelectedItems());
+        if (!allGroups.isSelected() && groups.isEmpty())
+            throw new IllegalArgumentException("Select image groups or enable All image groups.");
         boolean spatial = chart.getValue() == InteractiveCharts.Plot.SPATIAL;
         if (spatial && x.getEditor().getText().isBlank()) throw new IllegalArgumentException("Select a measurement.");
         return new InteractiveCharts.Settings(chart.getValue(), objects.getValue() == Objects.ANNOTATIONS,
                 x.getEditor().getText(), y.getEditor().getText(), group.getValue(), summary.getValue(),
                 bins.getValue(), title.getText(), z.getValue(), t.getValue(), picked, lut.getValue(),
                 spatial ? displayValue(displayMin) : null, spatial ? displayValue(displayMax) : null,
-                excludeOutside.isSelected(), opacity.getValue() / 100);
+                excludeOutside.isSelected(), opacity.getValue() / 100, groups);
     }
 
     private static Double displayValue(TextField field) {
@@ -432,7 +451,11 @@ final class InteractiveAnalysisWindow {
 
     private void display(AnalysisResults result, String log, String label, InteractiveCharts.Settings selected) {
         displayedPlots = AnalysisResults.array(result.provenance().request(), "charts").asList().stream()
-                .map(chart -> chart.getAsJsonObject().get("config")).toList();
+                .map(chart -> chart.getAsJsonObject().getAsJsonObject("config").deepCopy())
+                .map(config -> {
+                    if (!config.has("imageGroups")) config.add("imageGroups", new com.google.gson.JsonArray());
+                    return (JsonElement)config;
+                }).toList();
         output.begin(label);
         output.log(log);
         output.complete(result, label);
@@ -456,7 +479,8 @@ final class InteractiveAnalysisWindow {
             AnalysisInput live = null;
             if (entries.isEmpty()) {
                 live = workflow ? AnalysisInput.fromExample(project, workflowImage, config.getFirst().annotations())
-                        : AnalysisInput.fromViewer(gui, true, true, false, true);
+                        : AnalysisInput.fromViewer(gui, config.stream().anyMatch(InteractiveCharts.Settings::annotations),
+                                config.stream().anyMatch(plot -> !plot.annotations()), false, true);
             }
             var preview = live;
             var python = AnalysisWindow.preferredExecutable(ScriptLanguage.PYTHON);

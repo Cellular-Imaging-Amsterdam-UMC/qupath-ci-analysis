@@ -91,6 +91,8 @@ then choose a histogram, box plot, violin plot, bar chart, 2D scatter plot,
 2D density plot or **Spatial measurement maps**. Choose measurements and
 classification filters in the left panel. **All classes** includes all objects.
 Select specific classes to compare them separately with **Group by → Classification**.
+Assign conditions in **CI Workflow 0.1.15 → Project images → Choose images**. Select one or more entries in the right list, choose **Assign group**, then **Save step**. In Interactive Analysis, uncheck **All image groups** to filter by condition. Use **Group by → Image group** or **Image group and classification** to compare groups. These filters are saved per plot. Scripts can read the **Image group** text column in both annotation and detection tables. Ungrouped entries have an empty value.
+
 Bar charts can plot counts, means or medians. Spatial measurement maps color
 the actual object outlines on the selected Z slice and timepoint with QuPath's
 color LUTs, display limits, range filtering and adjustable overlay opacity.

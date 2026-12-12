@@ -15,7 +15,7 @@ import numpy as np
 
 COLORS = ("#157668", "#4868a3", "#b15149", "#79539b", "#9a691d", "#25869c")
 GROUP_COLUMNS = {"CLASS": "Classification", "IMAGE": "Image"}
-OBJECT_COLUMNS = ["Image", "Classification", "Object ID", "X", "Y", "Image X (px)", "Image Y (px)"]
+OBJECT_COLUMNS = ["Image", "Image group", "Classification", "Object ID", "X", "Y", "Image X (px)", "Image Y (px)"]
 TITLES = {"HISTOGRAM": "Histogram", "BOX": "Box plot", "VIOLIN": "Violin plot",
           "BAR": "Bar chart", "SCATTER": "2D scatter plot", "DENSITY": "2D density plot",
           "SPATIAL": "Spatial measurement maps"}
@@ -26,9 +26,15 @@ def segments(rows, group):
         return {"All objects": rows}
     grouped = {}
     for row in rows:
-        grouped.setdefault(row[GROUP_COLUMNS[group]], []).append(row)
+        if group in {"IMAGE_GROUP", "GROUP_CLASS"}:
+            label = row["Image group"] or "(Ungrouped)"
+            if group == "GROUP_CLASS":
+                label += " · " + row["Classification"]
+        else:
+            label = row[GROUP_COLUMNS[group]]
+        grouped.setdefault(label, []).append(row)
     if len(grouped) > 40:
-        raise ValueError(f"{len(grouped)} groups would make this chart unreadable. Select fewer classes or images.")
+        raise ValueError(f"{len(grouped)} groups would make this chart unreadable. Select fewer image groups, classes or images.")
     return dict(sorted(grouped.items()))
 
 
@@ -173,7 +179,7 @@ def spatial(rows, config, root, output, maps, stem):
         items.append(write_chart(figure, output, key, title))
         data = (row for row in rows if int(row["Image index"]) == image["index"]
                 and (not image["group"] or row["Classification"] == image["group"]))
-        columns = ["Image", "Classification", "Object ID", "Image X (px)", "Image Y (px)"]
+        columns = ["Image", "Image group", "Classification", "Object ID", "Image X (px)", "Image Y (px)"]
         rows_out = ((*[row[k] for k in columns], row["X"],
                      not config["excludeOutside"] or min(start, end) <= float(row["X"]) <= max(start, end))
                     for row in data)
@@ -199,7 +205,7 @@ def main(path):
         with source.open(encoding="utf-8", newline="") as stream:
             rows = list(csv.DictReader(stream, delimiter="\t"))
         if not rows:
-            raise ValueError(f"Plot {number} has no matching objects. Check its classes, measurements or Z/T plane.")
+            raise ValueError(f"Plot {number} has no matching objects. Check its image groups, classes, measurements or Z/T plane.")
         stem = f"plot-{number:02d}"
         items.extend(spatial(rows, config, root, output, chart["maps"], stem)
                      if config["plot"] == "SPATIAL" else regular(rows, config, output, stem))

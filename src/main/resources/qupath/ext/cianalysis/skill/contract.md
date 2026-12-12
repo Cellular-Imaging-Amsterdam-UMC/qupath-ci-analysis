@@ -23,6 +23,8 @@ The shipped Groovy examples use `new GroovyResults(args[0])` from
 }
 ```
 
+QuPath annotation and detection rows include the text column `Image group`. It contains the condition assigned to the project image or an empty string. Single-image requests also include `image.image_group`. Grouping is independent of the object's `Classification`.
+
 Source names are `annotations`, `detections`, or `file`. Check for their presence
 and pass each source's delimiter and encoding to the CSV reader. The `image`
 field is available for Current Image. In R use `request[["image"]]` to check

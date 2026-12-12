@@ -28,6 +28,12 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 final class AnalysisInput implements AutoCloseable {
+    static final String IMAGE_GROUP = "Image group";
+
+    static String imageGroup(ProjectImageEntry<?> entry) {
+        return entry == null ? "" : entry.getMetadata().getOrDefault(IMAGE_GROUP, "");
+    }
+
     private static final String WORKFLOW_STEP = "CI Workflow step";
     private Snapshot snapshot;
     private final Path file;
@@ -71,14 +77,14 @@ final class AnalysisInput implements AutoCloseable {
         var entry = project == null ? null : project.getEntry(data);
         var projectPath = project == null ? null : project.getPath();
         var image = new LiveImage(data, label, viewer.getZPosition(), viewer.getTPosition(), settings,
-                projectPath, entry == null ? null : entry.getID(), data.getServerPath());
+                projectPath, entry == null ? null : entry.getID(), data.getServerPath(), imageGroup(entry));
         return fromImage(image, project, annotations, detections, selected, watchChanges, watchChanges);
     }
 
     static AnalysisInput fromProjectEntry(Project<BufferedImage> project, ProjectImageEntry<BufferedImage> entry,
                                           ImageData<BufferedImage> data, boolean annotations, boolean detections)
             throws IOException {
-        var image = new LiveImage(data, entry.getImageName(), 0, 0, null, project.getPath(), entry.getID(), data.getServerPath());
+        var image = new LiveImage(data, entry.getImageName(), 0, 0, null, project.getPath(), entry.getID(), data.getServerPath(), imageGroup(entry));
         return fromImage(image, project, annotations, detections, false, true, false);
     }
 
@@ -87,7 +93,7 @@ final class AnalysisInput implements AutoCloseable {
         if (data == null) throw new IOException("Choose a workflow example image to preview the plot.");
         var entry = project == null ? null : project.getEntry(data);
         var image = new LiveImage(data, entry == null ? data.getServer().getMetadata().getName() : entry.getImageName(),
-                0, 0, null, project == null ? null : project.getPath(), entry == null ? null : entry.getID(), data.getServerPath());
+                0, 0, null, project == null ? null : project.getPath(), entry == null ? null : entry.getID(), data.getServerPath(), imageGroup(entry));
         return fromImage(image, project, annotations, !annotations, false, false, false);
     }
 
@@ -169,6 +175,8 @@ final class AnalysisInput implements AutoCloseable {
                     for (var column : columns) {
                         if (column.equals(ObservableMeasurementTableData.NAME_OBJECT_ID)) {
                             row.add(object.getID().toString());
+                        } else if (column.equals(IMAGE_GROUP)) {
+                            row.add(image.imageGroup());
                         } else if (column.equals(WORKFLOW_STEP)) {
                             row.add(java.util.Objects.toString(object.getMetadata().get(WORKFLOW_STEP), ""));
                         } else if (model.isNumericMeasurement(column)) {
@@ -196,6 +204,7 @@ final class AnalysisInput implements AutoCloseable {
             var imageInfo = image.describe();
             imageInfo.addProperty("name", image.name());
             imageInfo.addProperty("project_entry_id", image.entryId());
+            imageInfo.addProperty("image_group", image.imageGroup());
             imageInfo.addProperty("selected_only", selectedOnly);
             request.add("image", imageInfo);
         }
@@ -236,6 +245,7 @@ final class AnalysisInput implements AutoCloseable {
         var columns = new ArrayList<>(model.getAllNames());
         if (!columns.contains(ObservableMeasurementTableData.NAME_OBJECT_ID))
             columns.add(ObservableMeasurementTableData.NAME_OBJECT_ID);
+        if (!columns.contains(IMAGE_GROUP)) columns.add(IMAGE_GROUP);
         if (!columns.contains(WORKFLOW_STEP) && table.objects().stream().anyMatch(o -> o.getMetadata().containsKey(WORKFLOW_STEP)))
             columns.add(WORKFLOW_STEP);
         return columns;
@@ -308,7 +318,7 @@ final class AnalysisInput implements AutoCloseable {
     private record ObjectTable(String source, List<PathObject> objects, Map<UUID, ROI> geometry) {}
 
     record LiveImage(ImageData<BufferedImage> data, String name, int z, int t, ImageDisplaySettings settings,
-                     Path projectPath, String entryId, String serverPath) {
+                     Path projectPath, String entryId, String serverPath, String imageGroup) {
         JsonObject describe() {
             var server = data.getServer();
             var info = new JsonObject();

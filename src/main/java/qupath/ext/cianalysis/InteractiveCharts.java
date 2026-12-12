@@ -34,7 +34,8 @@ final class InteractiveCharts {
     }
 
     enum Group {
-        NONE("None"), CLASS("Classification"), IMAGE("Image");
+        NONE("None"), CLASS("Classification"), IMAGE("Image"), IMAGE_GROUP("Image group"),
+        GROUP_CLASS("Image group and classification");
         private final String label;
         Group(String label) { this.label = label; }
         @Override public String toString() { return label; }
@@ -49,7 +50,7 @@ final class InteractiveCharts {
 
     record Settings(Plot plot, boolean annotations, String x, String y, Group group, Summary summary,
                     int bins, String title, int z, int t, List<String> classes, String lut,
-                    Double displayMin, Double displayMax, boolean excludeOutside, Double opacity) {
+                    Double displayMin, Double displayMax, boolean excludeOutside, Double opacity, List<String> imageGroups) {
         Settings {
             if (plot == null || group == null || summary == null)
                 throw new IllegalArgumentException("Select a plot type, grouping and statistic.");
@@ -57,7 +58,11 @@ final class InteractiveCharts {
             y = y == null ? "" : y.strip();
             title = title == null ? "" : title.strip();
             classes = classes == null ? List.of() : List.copyOf(classes);
-            if (classes.size() > 1 && group == Group.NONE) group = Group.CLASS;
+            imageGroups = imageGroups == null ? List.of() : List.copyOf(imageGroups);
+            if (group == Group.NONE) {
+                if (imageGroups.size() > 1) group = classes.size() > 1 ? Group.GROUP_CLASS : Group.IMAGE_GROUP;
+                else if (classes.size() > 1) group = Group.CLASS;
+            }
             lut = lut == null || lut.isBlank() ? ColorMaps.getDefaultColorMap().getName() : lut;
             if (opacity == null) opacity = 0.65;
             if (bins < 5 || bins > 150) throw new IllegalArgumentException("Choose 5 to 150 bins.");
@@ -92,6 +97,10 @@ final class InteractiveCharts {
         if (settings.isEmpty() || settings.size() > MAX_PLOTS)
             throw new IllegalArgumentException("Add 1 to " + MAX_PLOTS + " plots.");
         return List.copyOf(settings);
+    }
+
+    static String groupLabel(String value) {
+        return value.isBlank() ? "(Ungrouped)" : value;
     }
 
     static List<String> numericNames(ImageData<BufferedImage> image, boolean annotations) {
@@ -156,19 +165,23 @@ final class InteractiveCharts {
             var rows = folder.resolve("objects.tsv");
             var maps = new JsonArray();
             try (var writer = Files.newBufferedWriter(rows)) {
-                DelimitedText.writeRow(writer, List.of("Image index", "Image", "Classification", "Object ID", "X", "Y",
+                DelimitedText.writeRow(writer, List.of("Image index", "Image", AnalysisInput.IMAGE_GROUP, "Classification", "Object ID", "X", "Y",
                         "Image X (px)", "Image Y (px)"), '\t');
                 if (live != null) {
-                    writeImage(settings, live.image.data(), live.image.name(), live, 1, folder, root, writer, maps, job);
+                    var group = live.image.imageGroup();
+                    if (settings.imageGroups().isEmpty() || settings.imageGroups().contains(groupLabel(group)))
+                        writeImage(settings, live.image.data(), live.image.name(), group, live, 1, folder, root, writer, maps, job);
                 } else {
                     for (int i = 0; i < entries.size(); i++) {
                         job.checkCancelled();
                         var entry = entries.get(i);
+                        var group = AnalysisInput.imageGroup(entry);
+                        if (!settings.imageGroups().isEmpty() && !settings.imageGroups().contains(groupLabel(group))) continue;
                         var image = entry.readImageData();
                         try (var server = image.getServer()) {
                             try (var input = settings.plot() == Plot.SPATIAL
                                     ? AnalysisInput.fromProjectEntry(project, entry, image, settings.annotations(), !settings.annotations()) : null) {
-                                writeImage(settings, image, entry.getImageName(), input, i + 1, folder, root, writer, maps, job);
+                                writeImage(settings, image, entry.getImageName(), group, input, i + 1, folder, root, writer, maps, job);
                             }
                         } catch (IOException | InterruptedException error) {
                             throw error;
@@ -194,7 +207,8 @@ final class InteractiveCharts {
         return request;
     }
 
-    private static void writeImage(Settings settings, ImageData<BufferedImage> image, String imageName, AnalysisInput background,
+    private static void writeImage(Settings settings, ImageData<BufferedImage> image, String imageName, String imageGroup,
+            AnalysisInput background,
             int index, Path directory, Path root, BufferedWriter writer, JsonArray maps, ScriptJob job)
             throws IOException, InterruptedException {
         var objects = objects(image, settings.annotations()).stream()
@@ -205,7 +219,7 @@ final class InteractiveCharts {
         boolean xAvailable = model != null && model.isNumericMeasurement(settings.x());
         boolean yAvailable = settings.plot().needsY() && model != null && model.isNumericMeasurement(settings.y());
         var mapped = new ArrayList<MeasurementMaps.Sample>();
-        var row = new ArrayList<String>(8);
+        var row = new ArrayList<String>(9);
         for (var object : objects) {
             job.checkCancelled();
             double x = xAvailable ? model.getNumericValue(object, settings.x()) : Double.NaN;
@@ -220,6 +234,7 @@ final class InteractiveCharts {
             row.clear();
             row.add(Integer.toString(index));
             row.add(imageName);
+            row.add(imageGroup);
             row.add(label);
             row.add(object.getID().toString());
             row.add(Double.isFinite(x) ? Double.toString(x) : "");
@@ -228,7 +243,11 @@ final class InteractiveCharts {
             row.add(roi == null ? "" : Double.toString(roi.getCentroidY()));
             DelimitedText.writeRow(writer, row, '\t');
         }
-        if (!mapped.isEmpty()) MeasurementMaps.render(settings, background, imageName, index, mapped, directory, root, maps, job);
+        if (!mapped.isEmpty()) {
+            var heading = settings.group() == Group.IMAGE_GROUP || settings.group() == Group.GROUP_CLASS
+                    ? groupLabel(imageGroup) + " · " + imageName : imageName;
+            MeasurementMaps.render(settings, background, heading, index, mapped, directory, root, maps, job);
+        }
     }
 
     private InteractiveCharts() {}
