@@ -27,9 +27,9 @@ final class NgffExport {
         levels.add(1.0);
         int shortAxis = Math.min(server.getWidth(), server.getHeight());
         int longAxis = Math.max(server.getWidth(), server.getHeight());
-        for (double scale = 2; longAxis / (scale / 2) > 1024 && shortAxis / scale >= 1; scale *= 2)
+        for (double scale = 2; longAxis > 2048 && longAxis / (scale / 2) > 1024 && shortAxis / scale >= 1; scale *= 2)
             levels.add(scale);
-        new OMEZarrWriter.Builder(server).tileSize(256)
+        new OMEZarrWriter.Builder(server).tileSize(longAxis <= 2048 ? longAxis : 1024)
                 .downsamples(levels.stream().mapToDouble(Double::doubleValue).toArray())
                 .onTileWritten(tile -> check(cancelled)).build(target.toString()).writeImage();
         var calibration = server.getPixelCalibration();
@@ -51,7 +51,8 @@ final class NgffExport {
                 .shuffleInstanceLabels(false).downsample(1).tileSize(256).grayscale().build()) {
             check(cancelled);
             // Instance IDs must not be averaged when generating lower-resolution planes.
-            new OMEZarrWriter.Builder(mask).tileSize(256).downsamples(1)
+            int side = Math.max(mask.getWidth(),mask.getHeight());
+            new OMEZarrWriter.Builder(mask).tileSize(side <= 2048 ? side : 1024).downsamples(1)
                     .onTileWritten(tile -> check(cancelled)).build(staged.toString()).writeImage();
             var attributes = staged.resolve(".zattrs");
             var meta = JsonParser.parseString(Files.readString(attributes)).getAsJsonObject();

@@ -1,5 +1,7 @@
 # QuPath CI Analysis
 
+Use field-sized XY tiles for small OME-Zarr exports and separate full-resolution instance labels. CI Workflow 0.1.19 finalizes channel and Z grouping. [Storage guide](https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/workflow.html#compact-storage)
+
 [QuPath CI catalog and documentation](https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/)
 
 CI Analysis runs Python, R, and native QuPath Groovy scripts on QuPath measurements and shows
