@@ -178,6 +178,7 @@ final class AnalysisWindow {
                 button("Settings", "analysis-settings", () -> AnalysisDialogs.settings(stage, pythonSetting, rSetting)));
         if (!workflowMode) header.getChildren().add(3,
                 button("Export…", "analysis-export", () -> ProjectExport.show(qupath, stage)));
+        header.getChildren().add(CiGuide.help());
         header.getStyleClass().add("analysis-header");
         header.setAlignment(Pos.CENTER_LEFT);
 

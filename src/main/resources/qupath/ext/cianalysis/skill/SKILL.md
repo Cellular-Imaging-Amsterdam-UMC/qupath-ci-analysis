@@ -29,3 +29,15 @@ Standalone Full provides NumPy, pandas and Matplotlib for Python. Its R
 environment provides jsonlite, readr, dplyr, ggplot2, ragg and svglite.
 Use synthetic measurements for examples and local trials. Treat the
 user's measurement values, images and project names as private context.
+
+Interactive Analysis reports chart images and spatial maps under Plots. Check the returned item kinds when saving. Standalone script results may also contain separate Images.
+
+
+## Reference
+
+https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/extensions.html#analysis
+
+- INTERACTIVE_ANALYSIS (IMAGES, OBJECTS, MEASUREMENTS → RESULTS) https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/workflow.html#step-interactive-analysis
+- ANALYSIS (IMAGES, OBJECTS, MEASUREMENTS, RESULTS → RESULTS) https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/workflow.html#step-analysis
+- EXPORT (IMAGES, OBJECTS, MEASUREMENTS → sink) https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/workflow.html#step-export
+- SAVE_RESULTS (RESULTS → sink) https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/workflow.html#step-save-results

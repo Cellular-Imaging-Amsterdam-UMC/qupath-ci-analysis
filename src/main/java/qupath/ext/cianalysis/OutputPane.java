@@ -111,6 +111,10 @@ final class OutputPane extends VBox {
         tabs.getSelectionModel().select(textTab);
     }
 
+    void hideEmptyImages() {
+        if (images.items.getItems().isEmpty()) tabs.getTabs().remove(images.tab);
+    }
+
     void log(String value) {
         if (value == null)
             return;
@@ -125,6 +129,9 @@ final class OutputPane extends VBox {
         tables.fill(latest.items());
         plots.fill(latest.items());
         images.fill(latest.items());
+        if (!images.items.getItems().isEmpty() && !tabs.getTabs().contains(images.tab))
+            tabs.getTabs().add(images.tab);
+        if (latest.provenance().request().has("charts")) hideEmptyImages();
         if (latest.provenance().request().has("batch")) {
             tabs.getSelectionModel().select(tables.tab);
         } else if (latest.exitCode() == 0) {

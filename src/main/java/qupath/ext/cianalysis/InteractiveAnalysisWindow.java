@@ -113,7 +113,7 @@ final class InteractiveAnalysisWindow {
 
         var headerTitle = new Label("Interactive Analysis", CIAnalysisExtension.Icon.view(23));
         headerTitle.getStyleClass().add("analysis-section-title");
-        var header = new HBox(headerTitle);
+        var header = new HBox(10, headerTitle, CiGuide.help("interactive-analysis"));
         header.getStyleClass().add("analysis-pane");
         status.setWrapText(true);
         source.setWrapText(true);
@@ -198,6 +198,7 @@ final class InteractiveAnalysisWindow {
         objects.valueProperty().addListener((obs, before, after) -> refreshSource());
 
         output = new OutputPane(stage, gui, executor, status::setText);
+        output.hideEmptyImages();
         output.begin("Add plots, then generate them to preview and save PNG, SVG and CSV.");
         plots.getSelectionModel().selectedItemProperty().addListener((obs, previousPlot, currentPlot) -> {
             if (currentPlot != null) {

@@ -49,6 +49,7 @@ public final class CIAnalysisExtension implements QuPathExtension {
         export.setOnAction(event -> ProjectExport.show(qupath, qupath.getStage()));
         menu.getItems().addAll(open, interactive, export);
         Thread.ofVirtual().name("ci-analysis-cleanup").start(RunFiles::cleanStale);
+        CiGuide.install(qupath, menu);
     }
 
     @Override
