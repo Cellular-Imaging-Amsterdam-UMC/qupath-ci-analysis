@@ -13,6 +13,10 @@ OME-Zarr exports include `ci-timepoints.json` when explicit time coordinates are
 
 CI Workflow can route **Results** into CI Analysis to use tables from an earlier step. With CI Workflow 0.1.11 or later, CI Confluence sends field and well coverage tables. The request identifies them under `sources` by the upstream step ID and table filename.
 
+## Interactive positivity plots
+
+Use **Positive objects (%)** with Group by → Image group for group percentages, or **Plate heatmap · positive objects (%)** for wells. Choose a measurement, for example `Aggregates: Positive`. The numerator counts measured objects with a value above zero. The denominator counts finite measurements in the current selection. Wells need HCS well metadata. Keep all classes selected when the classification is itself based on positivity. A point on a group bar represents one image.
+
 ## Install
 
 Use QuPath 0.7.0 and enable the extension by copying

@@ -189,6 +189,99 @@ def spatial(rows, config, root, output, maps, stem):
     return items
 
 
+def positivity(rows, config, output, stem):
+    """Pool finite measured objects. Missing measurements are never negatives."""
+    from matplotlib.patches import FancyBboxPatch
+    import re
+    from collections import defaultdict
+
+    def tally(points):
+        n = len(points)
+        pos = sum(float(p["X"]) > 0 for p in points)
+        return len({p["Image index"] for p in points}), n, pos, pos * 100.0 / n
+
+    measurement = config["x"]
+    title = config["title"] or (measurement + " · positive objects (%)")
+    if config["plot"] == "POSITIVE":
+        parts = segments(rows, config["group"])
+        fig, ax = plt.subplots(figsize=(11, max(3.5, len(parts)*0.55 + 1.5)), constrained_layout=True)
+        result = []
+        for i, (name, points) in enumerate(parts.items()):
+            fields, n, pos, pct = tally(points)
+            result.append([name, fields, n, pos, pct])
+            ax.barh(i, pct, height=.62, color=COLORS[0])
+            by_field = defaultdict(list)
+            for point in points:
+                by_field[point["Image index"]].append(point)
+            if fields > 1:
+                ax.scatter([tally(p)[3] for p in by_field.values()],
+                           [i + ((j % 5)-2)*.07 for j in range(fields)],
+                           edgecolors="#153f40", facecolors="white", s=32, zorder=3)
+        ax.set_yticks(range(len(parts)), list(parts))
+        ax.invert_yaxis()
+        ax.set_xlim(left=0, right=min(100,max(5,ax.get_xlim()[1]*1.05)))
+        for i, row in enumerate(result):
+            ax.text(1.015,i,f"{row[-1]:.2f}%",transform=ax.get_yaxis_transform(),va="center",weight="bold")
+        ax.set_title(title, loc="left", weight="bold", pad=15)
+        ax.set_xlabel("Positive objects (%)   ·   bars pool objects, dots show individual images")
+        ax.set_axisbelow(True)
+        ax.grid(axis="x", alpha=.18)
+        return [write_chart(fig, output, stem, title), write_table(output, stem, title,
+                ["Group", "Images", "Measured", "Positive", "Percent"], result)]
+
+    plates = defaultdict(lambda: defaultdict(list))
+    for p in rows:
+        well = re.fullmatch(r"([A-Z]{1,2})0*([1-9][0-9]?)", p["Well"].strip().upper())
+        if not well:
+            raise ValueError("Plate heatmaps require HCS well metadata (for example A01) on each image.")
+        letters, col = well.groups()
+        y = 0
+        for char in letters:
+            y = y*26 + ord(char)-64
+        if y > 32 or int(col)>48:
+            raise ValueError("Plate heatmaps support up to 32 rows and 48 columns.")
+        plates[p["Plate"]][(y,int(col))].append(p)
+    if len(plates)>32:
+        raise ValueError("Choose at most 32 plates.")
+    limit = min(100,max(5,np.ceil(max(tally(p)[3] for wells in plates.values() for p in wells.values())/5)*5))
+    norm = Normalize(0,limit)
+    cmap = plt.get_cmap("viridis")
+    items=[]
+    for number,(plate,wells) in enumerate(sorted(plates.items()),1):
+        dim=max(max(x, (y*3+1)//2) for y,x in wells)
+        width=next(w for w in (6,12,24,48) if w>=dim)
+        height=2*width//3
+        labels=[chr(65+i) if i<26 else 'A'+chr(65+i-26) for i in range(height)]
+        fig, ax = plt.subplots(figsize=(max(9,width*.65),max(6,height*.68)), constrained_layout=True)
+        ax.set(xlim=(0,width),ylim=(height,0),aspect="equal")
+        ax.set_xticks(np.arange(width)+.5,[str(i+1) for i in range(width)])
+        ax.set_yticks(np.arange(height)+.5,labels)
+        ax.xaxis.tick_top()
+        ax.tick_params(length=0,pad=7)
+        ax.set_frame_on(False)
+        result=[]
+        for y in range(height):
+            for x in range(width):
+                points=wells.get((y+1,x+1))
+                color="#e7edec"
+                if points:
+                    fields,n,pos,pct=tally(points)
+                    color=cmap(norm(pct))
+                    result.append([plate,labels[y]+f"{x+1:02d}",fields,n,pos,pct])
+                    ax.text(x+.5,y+.5,f"{pct:.1f}",ha="center",va="center",weight="bold",
+                            fontsize=10 if width>12 else 13,color="white" if norm(pct)<.55 else "#123234")
+                ax.add_patch(FancyBboxPatch((x+.04,y+.04),.92,.92,boxstyle="round,pad=0,rounding_size=0.13",
+                                             facecolor=color,edgecolor="none"))
+        key=stem if len(plates)==1 else f"{stem}-{number:02d}"
+        heading=title+(" · "+plate if plate else "")
+        ax.set_title(heading,loc="left",weight="bold",pad=16)
+        ax.set_xlabel("Grey = no measured objects in this selection   ·   each well pools all included fields",labelpad=12)
+        fig.colorbar(ScalarMappable(norm=norm,cmap=cmap),ax=ax,shrink=.8,label="Positive objects (%)")
+        items.extend([write_chart(fig,output,key,heading),write_table(output,key,heading,
+                      ["Plate","Well","Images","Measured","Positive","Percent"],result)])
+    return items
+
+
 def main(path):
     root = path.parent
     request = json.loads(path.read_text(encoding="utf-8"))
@@ -207,8 +300,14 @@ def main(path):
         if not rows:
             raise ValueError(f"Plot {number} has no matching objects. Check its image groups, classes, measurements or Z/T plane.")
         stem = f"plot-{number:02d}"
-        items.extend(spatial(rows, config, root, output, chart["maps"], stem)
-                     if config["plot"] == "SPATIAL" else regular(rows, config, output, stem))
+        if config["plot"] in ("POSITIVE", "PLATE_POSITIVE"):
+            items.extend(positivity(rows, config, output, stem))
+        elif config["plot"] == "SPATIAL":
+            items.extend(spatial(rows, config, root, output, chart["maps"], stem))
+        else:
+            items.extend(regular(rows, config, output, stem))
+        if len(items)>64:
+            raise ValueError("Choose fewer plots or plates (maximum 64 items).")
         print(f"Plot {number} · {len(rows):,} objects")
     (output / "results.json").write_text(json.dumps({"version": 1, "items": items}), encoding="utf-8")
 

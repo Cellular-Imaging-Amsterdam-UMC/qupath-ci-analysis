@@ -186,6 +186,8 @@ final class InteractiveAnalysisWindow {
         Runnable update = () -> {
             var plot = chart.getValue();
             ((Label)xField.getChildren().getFirst()).setText(plot.needsY() ? "X measurement" : "Measurement");
+            if(plot.positivity()) ((Label)xField.getChildren().getFirst()).setText("Measurement · positive if > 0");
+            visible(grouping, plot!=InteractiveCharts.Plot.PLATE_POSITIVE);
             visible(xField, InteractiveCharts.Settings.needsX(plot, summary.getValue()));
             visible(yField, plot.needsY());
             visible(mapOptions, plot == InteractiveCharts.Plot.SPATIAL);

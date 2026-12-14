@@ -41,3 +41,8 @@ https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/extensions.ht
 - ANALYSIS (IMAGES, OBJECTS, MEASUREMENTS, RESULTS → RESULTS) https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/workflow.html#step-analysis
 - EXPORT (IMAGES, OBJECTS, MEASUREMENTS → sink) https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/workflow.html#step-export
 - SAVE_RESULTS (RESULTS → sink) https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/workflow.html#step-save-results
+
+
+## Positive fractions
+
+For Interactive Analysis, POSITIVE shows the percentage of finite measurements above zero, grouped using group (for example IMAGE_GROUP). PLATE_POSITIVE pools the same counts per HCS plate and well. Set x to the exact measurement, for example Aggregates: Positive. Leave class filters empty to keep both positive and negative targets. Missing values are excluded. The plots and their CSV tables are generated on the analysis step.

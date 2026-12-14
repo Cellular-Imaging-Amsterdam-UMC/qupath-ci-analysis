@@ -25,10 +25,12 @@ final class InteractiveCharts {
 
     enum Plot {
         HISTOGRAM("Histogram"), BOX("Box plot"), VIOLIN("Violin plot"), BAR("Bar chart"),
-        SCATTER("2D scatter plot"), DENSITY("2D density plot"), SPATIAL("Spatial measurement maps");
+        SCATTER("2D scatter plot"), DENSITY("2D density plot"), SPATIAL("Spatial measurement maps"),
+        POSITIVE("Positive objects (%)"), PLATE_POSITIVE("Plate heatmap · positive objects (%)");
         private final String label;
         Plot(String label) { this.label = label; }
         @Override public String toString() { return label; }
+        boolean positivity() {return this==POSITIVE || this==PLATE_POSITIVE;}
         boolean needsY() { return this == SCATTER || this == DENSITY; }
         boolean usesBins() { return this == HISTOGRAM || this == DENSITY; }
     }
@@ -59,7 +61,8 @@ final class InteractiveCharts {
             title = title == null ? "" : title.strip();
             classes = classes == null ? List.of() : List.copyOf(classes);
             imageGroups = imageGroups == null ? List.of() : List.copyOf(imageGroups);
-            if (group == Group.NONE) {
+            if (plot == Plot.PLATE_POSITIVE) group=Group.NONE;
+            else if (group == Group.NONE) {
                 if (imageGroups.size() > 1) group = classes.size() > 1 ? Group.GROUP_CLASS : Group.IMAGE_GROUP;
                 else if (classes.size() > 1) group = Group.CLASS;
             }
@@ -166,11 +169,11 @@ final class InteractiveCharts {
             var maps = new JsonArray();
             try (var writer = Files.newBufferedWriter(rows)) {
                 DelimitedText.writeRow(writer, List.of("Image index", "Image", AnalysisInput.IMAGE_GROUP, "Classification", "Object ID", "X", "Y",
-                        "Image X (px)", "Image Y (px)"), '\t');
+                        "Image X (px)", "Image Y (px)", "Plate", "Well"), '\t');
                 if (live != null) {
                     var group = live.image.imageGroup();
                     if (settings.imageGroups().isEmpty() || settings.imageGroups().contains(groupLabel(group)))
-                        writeImage(settings, live.image.data(), live.image.name(), group, live, 1, folder, root, writer, maps, job);
+                        writeImage(settings, live.image.data(), live.image.name(), group, project==null?null:project.getEntry(live.image.data()), live, 1, folder, root, writer, maps, job);
                 } else {
                     for (int i = 0; i < entries.size(); i++) {
                         job.checkCancelled();
@@ -181,7 +184,7 @@ final class InteractiveCharts {
                         try (var server = image.getServer()) {
                             try (var input = settings.plot() == Plot.SPATIAL
                                     ? AnalysisInput.fromProjectEntry(project, entry, image, settings.annotations(), !settings.annotations()) : null) {
-                                writeImage(settings, image, entry.getImageName(), group, input, i + 1, folder, root, writer, maps, job);
+                                writeImage(settings, image, entry.getImageName(), group, entry, input, i + 1, folder, root, writer, maps, job);
                             }
                         } catch (IOException | InterruptedException error) {
                             throw error;
@@ -208,9 +211,13 @@ final class InteractiveCharts {
     }
 
     private static void writeImage(Settings settings, ImageData<BufferedImage> image, String imageName, String imageGroup,
-            AnalysisInput background,
+            ProjectImageEntry<BufferedImage> entry, AnalysisInput background,
             int index, Path directory, Path root, BufferedWriter writer, JsonArray maps, ScriptJob job)
             throws IOException, InterruptedException {
+        var metadata=entry==null?java.util.Map.<String,String>of():entry.getMetadata();
+        String well=metadata.getOrDefault("HCS well","");
+        String plate=metadata.getOrDefault("HCS plate","");
+        if(metadata.containsKey("HCS replicate")) plate+=" · "+metadata.get("HCS replicate");
         var objects = objects(image, settings.annotations()).stream()
                 .filter(object -> settings.classes().isEmpty() || settings.classes().contains(classification(object))).toList();
         if (objects.isEmpty()) return;
@@ -241,6 +248,8 @@ final class InteractiveCharts {
             row.add(Double.isFinite(y) ? Double.toString(y) : "");
             row.add(roi == null ? "" : Double.toString(roi.getCentroidX()));
             row.add(roi == null ? "" : Double.toString(roi.getCentroidY()));
+            row.add(plate);
+            row.add(well);
             DelimitedText.writeRow(writer, row, '\t');
         }
         if (!mapped.isEmpty()) {
