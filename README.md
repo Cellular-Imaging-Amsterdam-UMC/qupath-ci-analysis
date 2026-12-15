@@ -259,6 +259,6 @@ See [the development plan](PLAN.md) for the runtime and workflow decisions.
 
 ### Time series and animated results
 
-Use Time series in Interactive Analysis to count objects per frame or plot a measurement mean or median. Minutes are available for strictly increasing acquisition timestamps. Otherwise the horizontal axis is the one-based frame number. Spatial measurement maps use the selected Z and T. Select Frame (1-based) or Elapsed time (min) as a numeric axis for other charts.
+Histogram is the default. Use Time series in Interactive Analysis to count objects per frame or plot a measurement mean or median. Minutes are available for strictly increasing acquisition timestamps. Otherwise the horizontal axis is the one-based frame number. Spatial measurement maps use the selected Z and T. Select Frame (1-based) or Elapsed time (min) as a numeric axis for other charts.
 
 Write a GIF in output/ to display a Movies tab in Script Results. Declare it as kind movie if you use results.json. Use 2–5000 frames with at most 48 million decoded pixels per GIF. Save GIF preserves the animation. In a workflow, a connected Results archive can supply movies as relative input paths in request.movies. Save Results includes GIFs with image exports. A PDF is static.

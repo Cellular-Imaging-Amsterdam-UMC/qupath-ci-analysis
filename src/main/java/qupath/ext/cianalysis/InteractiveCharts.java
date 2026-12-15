@@ -24,7 +24,7 @@ final class InteractiveCharts {
     static final int MAX_PLOTS = 24;
 
     enum Plot {
-        TIME("Time series"), HISTOGRAM("Histogram"), BOX("Box plot"), VIOLIN("Violin plot"), BAR("Bar chart"),
+        HISTOGRAM("Histogram"), TIME("Time series"), BOX("Box plot"), VIOLIN("Violin plot"), BAR("Bar chart"),
         SCATTER("2D scatter plot"), DENSITY("2D density plot"), SPATIAL("Spatial measurement maps"),
         POSITIVE("Objects meeting threshold"), PLATE_POSITIVE("Plate heatmap · positive objects (%)");
         private final String label;
