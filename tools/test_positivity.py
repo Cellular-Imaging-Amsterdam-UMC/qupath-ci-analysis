@@ -32,5 +32,31 @@ class PositivityTest(unittest.TestCase):
                 plots["positivity"]([dict(rows[0], Well="")], config, out, "invalid")
 
 
+    def test_threshold_by_image_and_scaling(self):
+        rows = [dict({col: "" for col in plots["OBJECT_COLUMNS"]},
+                     **{"Image index": str(i), "Image": str(i), "Image group":"A", "X":str(x), "Object ID":str(j)})
+                for j,(i,x) in enumerate([(1,2),(2,0),(2,1),(2,2)])]
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            cfg=dict(plot="POSITIVE",x="Count",y="",title="Example",group="IMAGE_GROUP",
+                     threshold=2,comparison="GE",axis="FRACTION",unit="IMAGE_POSITIVE")
+            def table():
+                with (out/"p.csv").open(encoding="utf-8") as f:
+                    return list(csv.reader(f))[1:]
+            plots["positivity"](rows,cfg,out,"p")
+            self.assertEqual(float(table()[0][-1]),.5)
+            for kind in ("BOX","VIOLIN"):
+                plots["regular"](rows,dict(cfg,plot=kind,axis="PERCENT"),out,"p")
+                self.assertEqual(len(table()),2)
+                self.assertEqual(float(table()[0][-1]),100)
+                self.assertAlmostEqual(float(table()[1][-1]),100/3)
+            plots["regular"](rows,dict(cfg,plot="HISTOGRAM",bins=5),out,"p")
+            self.assertAlmostEqual(sum(float(r[-1]) for r in table()),1)
+            plots["regular"](rows,dict(cfg,plot="BOX",axis="LOG",unit="IMAGE_COUNT"),out,"p")
+            self.assertEqual([float(r[-1]) for r in table()],[1,3])
+            with self.assertRaisesRegex(ValueError,"zero or negative"):
+                plots["regular"](rows,dict(cfg,plot="BOX",axis="LOG",unit="OBJECT"),out,"p")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -47,6 +47,10 @@ final class InteractiveAnalysisWindow {
     private final ComboBox<Objects> objects = choices(Objects.values());
     private final ComboBox<InteractiveCharts.Plot> chart = choices(InteractiveCharts.Plot.values());
     private final ComboBox<InteractiveCharts.Group> group = choices(InteractiveCharts.Group.values());
+    private final ComboBox<InteractiveCharts.Unit> unit=choices(InteractiveCharts.Unit.values());
+    private final ComboBox<InteractiveCharts.Axis> axis=choices(InteractiveCharts.Axis.values());
+    private final ComboBox<InteractiveCharts.Comparison> comparison=choices(InteractiveCharts.Comparison.values());
+    private final TextField threshold=new TextField("0");
     private final ComboBox<InteractiveCharts.Summary> summary = choices(InteractiveCharts.Summary.values());
     private final ComboBox<String> x = new ComboBox<>();
     private final ComboBox<String> y = new ComboBox<>();
@@ -141,6 +145,18 @@ final class InteractiveAnalysisWindow {
         var yField = field("Y measurement", y);
         group.setId("interactive-group-by");
         var grouping = field("Group by", group);
+        var observations=field("Observations",unit);
+        var scale=field("Y axis",axis);
+        var hint=new Label();
+        hint.setWrapText(true);
+        hint.setMaxWidth(305);
+        hint.setStyle("-fx-opacity: 0.85; -fx-font-size: 0.94em;");
+        var rule=field("Count as positive when the value is",new HBox(7,comparison,threshold));
+        comparison.setPrefWidth(85);
+        threshold.setPromptText("Threshold");
+        unit.setId("interactive-unit");
+        axis.setId("interactive-axis");
+        threshold.setId("interactive-threshold");
         var statistic = field("Bar height", summary);
         var binField = field("Bins", bins);
         var classField = filter("Classifications", "classes", allClasses, classes);
@@ -176,7 +192,7 @@ final class InteractiveAnalysisWindow {
         var planes = new HBox(10, field("Z slice", z), field("Timepoint", t));
         var sources = workflow ? new VBox(7, source) : new VBox(7, source, new HBox(7, choose, current));
         var form = new VBox(11, sources, list, field("Objects", objects), field("Plot type", chart),
-                xField, yField, grouping, classField, groupField, statistic, binField, planes, mapOptions, field("Title (optional)", title));
+                observations, statistic, xField, yField, rule, scale, hint, grouping, classField, groupField, binField, planes, mapOptions, field("Title (optional)", title));
         form.setPadding(new Insets(13));
         var scroll = new ScrollPane(form);
         scroll.setFitToWidth(true);
@@ -186,15 +202,36 @@ final class InteractiveAnalysisWindow {
         Runnable update = () -> {
             var plot = chart.getValue();
             ((Label)xField.getChildren().getFirst()).setText(plot.needsY() ? "X measurement" : "Measurement");
-            if(plot.positivity()) ((Label)xField.getChildren().getFirst()).setText("Measurement · positive if > 0");
+            visible(observations,plot.distribution());
+            var u=unit.getValue();
+            boolean share=plot.positivity() || plot.distribution() && u==InteractiveCharts.Unit.IMAGE_POSITIVE;
+            visible(rule,share);
+            visible(scale,plot.hasAxis());
+            ((Label)scale.getChildren().getFirst()).setText(plot.positivity()?"Display as":"Y axis");
+            var choices=share?List.of(InteractiveCharts.Axis.PERCENT,InteractiveCharts.Axis.FRACTION)
+                    :plot.distribution() && u==InteractiveCharts.Unit.IMAGE_COUNT?List.of(InteractiveCharts.Axis.LINEAR,InteractiveCharts.Axis.LOG)
+                    :List.of(InteractiveCharts.Axis.values());
+            if(!axis.getItems().equals(choices)){
+                axis.getItems().setAll(choices);
+                axis.setValue(choices.getFirst());
+            }
+            hint.setText(plot.distribution() && u==InteractiveCharts.Unit.OBJECT
+                    ?"For 0/1 data choose Per image · share meeting threshold. A box can collapse when the quartiles coincide."
+                    :plot.distribution()?"Each dot represents one image. Images have equal weight."
+                    :plot==InteractiveCharts.Plot.POSITIVE?"Bars pool measured objects. Each dot represents one image."
+                    :plot==InteractiveCharts.Plot.HISTOGRAM?"Percentages and fractions use the total within each group."
+                    :plot==InteractiveCharts.Plot.BAR && summary.getValue()==InteractiveCharts.Summary.COUNT?"Shares use the total object count across groups."
+                    :"Percentage and fraction require values from 0 to 1. Log requires positive values.");
+            visible(hint,plot.hasAxis());
             visible(grouping, plot!=InteractiveCharts.Plot.PLATE_POSITIVE);
-            visible(xField, InteractiveCharts.Settings.needsX(plot, summary.getValue()));
+            visible(xField, InteractiveCharts.Settings.needsX(plot, summary.getValue(),u));
             visible(yField, plot.needsY());
             visible(mapOptions, plot == InteractiveCharts.Plot.SPATIAL);
             visible(statistic, plot == InteractiveCharts.Plot.BAR);
             visible(binField, plot.usesBins());
             visible(planes, plot == InteractiveCharts.Plot.SPATIAL);
         };
+        unit.valueProperty().addListener((o,b,v)->update.run());
         chart.valueProperty().addListener((obs, before, after) -> update.run());
         summary.valueProperty().addListener((obs, before, after) -> update.run());
         objects.valueProperty().addListener((obs, before, after) -> refreshSource());
@@ -271,6 +308,10 @@ final class InteractiveAnalysisWindow {
             chart.setValue(saved.plot());
             group.setValue(saved.group());
             summary.setValue(saved.summary());
+            unit.setValue(saved.unit());
+            axis.setValue(saved.axis());
+            threshold.setText(saved.threshold().toString());
+            comparison.setValue(saved.comparison());
             setMeasurement(x, saved.x());
             setMeasurement(y, saved.y());
             title.setText(saved.title());
@@ -417,11 +458,16 @@ final class InteractiveAnalysisWindow {
             throw new IllegalArgumentException("Select image groups or enable All image groups.");
         boolean spatial = chart.getValue() == InteractiveCharts.Plot.SPATIAL;
         if (spatial && x.getEditor().getText().isBlank()) throw new IllegalArgumentException("Select a measurement.");
+        double cutoff=0;
+        if(chart.getValue().positivity() || chart.getValue().distribution() && unit.getValue()==InteractiveCharts.Unit.IMAGE_POSITIVE){
+            try{cutoff=Double.parseDouble(threshold.getText().strip().replace(',','.'));}
+            catch(NumberFormatException ex){throw new IllegalArgumentException("Enter a numeric threshold.");}
+        }
         return new InteractiveCharts.Settings(chart.getValue(), objects.getValue() == Objects.ANNOTATIONS,
                 x.getEditor().getText(), y.getEditor().getText(), group.getValue(), summary.getValue(),
                 bins.getValue(), title.getText(), z.getValue(), t.getValue(), picked, lut.getValue(),
                 spatial ? displayValue(displayMin) : null, spatial ? displayValue(displayMax) : null,
-                excludeOutside.isSelected(), opacity.getValue() / 100, groups);
+                excludeOutside.isSelected(), opacity.getValue() / 100, groups,unit.getValue(),axis.getValue(),comparison.getValue(),cutoff);
     }
 
     private static Double displayValue(TextField field) {

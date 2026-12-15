@@ -26,10 +26,12 @@ final class InteractiveCharts {
     enum Plot {
         HISTOGRAM("Histogram"), BOX("Box plot"), VIOLIN("Violin plot"), BAR("Bar chart"),
         SCATTER("2D scatter plot"), DENSITY("2D density plot"), SPATIAL("Spatial measurement maps"),
-        POSITIVE("Positive objects (%)"), PLATE_POSITIVE("Plate heatmap · positive objects (%)");
+        POSITIVE("Objects meeting threshold"), PLATE_POSITIVE("Plate heatmap · positive objects (%)");
         private final String label;
         Plot(String label) { this.label = label; }
         @Override public String toString() { return label; }
+        boolean distribution(){return this==BOX || this==VIOLIN;}
+        boolean hasAxis(){return distribution() || this==BAR || this==SCATTER || this==HISTOGRAM || this==POSITIVE;}
         boolean positivity() {return this==POSITIVE || this==PLATE_POSITIVE;}
         boolean needsY() { return this == SCATTER || this == DENSITY; }
         boolean usesBins() { return this == HISTOGRAM || this == DENSITY; }
@@ -50,12 +52,42 @@ final class InteractiveCharts {
         @Override public String toString() { return label; }
     }
 
+    enum Unit {
+        OBJECT("Individual objects"), IMAGE_POSITIVE("Per image · share meeting threshold"),
+        IMAGE_COUNT("Per image · object count"), IMAGE_MEAN("Per image · mean measurement");
+        final String label;
+        Unit(String label){this.label=label;}
+        public String toString(){return label;}
+    }
+    enum Axis {
+        LINEAR("Linear"), PERCENT("Percentage (%)"), FRACTION("Fraction (0–1)"), LOG("Logarithmic (base 10)");
+        final String label;
+        Axis(String label){this.label=label;}
+        public String toString(){return label;}
+    }
+    enum Comparison {
+        GT(">"), GE("≥"), LT("<"), LE("≤");
+        final String label;
+        Comparison(String label){this.label=label;}
+        public String toString(){return label;}
+    }
+
     record Settings(Plot plot, boolean annotations, String x, String y, Group group, Summary summary,
                     int bins, String title, int z, int t, List<String> classes, String lut,
-                    Double displayMin, Double displayMax, boolean excludeOutside, Double opacity, List<String> imageGroups) {
+                    Double displayMin, Double displayMax, boolean excludeOutside, Double opacity, List<String> imageGroups,
+                    Unit unit, Axis axis, Comparison comparison, Double threshold) {
         Settings {
             if (plot == null || group == null || summary == null)
                 throw new IllegalArgumentException("Select a plot type, grouping and statistic.");
+            if(!plot.distribution() || unit==null)unit=Unit.OBJECT;
+            if(!plot.hasAxis() || axis==null)axis=Axis.LINEAR;
+            boolean share=plot.positivity() || unit==Unit.IMAGE_POSITIVE;
+            if(share && axis!=Axis.FRACTION)axis=Axis.PERCENT;
+            if(!share || comparison==null)comparison=Comparison.GT;
+            if(!share || threshold==null)threshold=0.0;
+            if(!Double.isFinite(threshold))throw new IllegalArgumentException("Enter a finite threshold.");
+            if(unit==Unit.IMAGE_COUNT && (axis==Axis.PERCENT || axis==Axis.FRACTION))
+                throw new IllegalArgumentException("Use a linear or log axis for counts per image.");
             x = x == null ? "" : x.strip();
             y = y == null ? "" : y.strip();
             title = title == null ? "" : title.strip();
@@ -70,7 +102,7 @@ final class InteractiveCharts {
             if (opacity == null) opacity = 0.65;
             if (bins < 5 || bins > 150) throw new IllegalArgumentException("Choose 5 to 150 bins.");
             if (z < 1 || t < 1) throw new IllegalArgumentException("Z and timepoint start at 1.");
-            if (plot != Plot.SPATIAL && needsX(plot, summary) && x.isBlank()) throw new IllegalArgumentException("Select a measurement.");
+            if (plot != Plot.SPATIAL && needsX(plot, summary,unit) && x.isBlank()) throw new IllegalArgumentException("Select a measurement.");
             if (plot.needsY() && (y.isBlank() || x.equals(y)))
                 throw new IllegalArgumentException("Select two different measurements.");
             if (plot == Plot.SPATIAL) {
@@ -83,8 +115,10 @@ final class InteractiveCharts {
             }
         }
 
-        static boolean needsX(Plot plot, Summary summary) { return plot != Plot.BAR || summary != Summary.COUNT; }
-        boolean needsX() { return needsX(plot, summary); }
+        static boolean needsX(Plot plot, Summary summary,Unit unit) {
+            return !(plot.distribution() && unit==Unit.IMAGE_COUNT) && (plot!=Plot.BAR || summary!=Summary.COUNT);
+        }
+        boolean needsX() { return needsX(plot, summary,unit); }
 
         @Override public String toString() {
             if (!title.isEmpty()) return title;
@@ -220,7 +254,11 @@ final class InteractiveCharts {
         if(metadata.containsKey("HCS replicate")) plate+=" · "+metadata.get("HCS replicate");
         var objects = objects(image, settings.annotations()).stream()
                 .filter(object -> settings.classes().isEmpty() || settings.classes().contains(classification(object))).toList();
-        if (objects.isEmpty()) return;
+        if (objects.isEmpty()) {
+            if(!settings.needsX() && settings.group()!=Group.CLASS && settings.group()!=Group.GROUP_CLASS)
+                DelimitedText.writeRow(writer,List.of(Integer.toString(index),imageName,imageGroup,"","","","","","",plate,well),'\t');
+            return;
+        }
         var spatial = settings.plot() == Plot.SPATIAL;
         var model = settings.needsX() ? measurements(image, objects) : null;
         boolean xAvailable = model != null && model.isNumericMeasurement(settings.x());

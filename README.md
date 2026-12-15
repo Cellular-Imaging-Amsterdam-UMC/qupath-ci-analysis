@@ -15,7 +15,7 @@ CI Workflow can route **Results** into CI Analysis to use tables from an earlier
 
 ## Interactive positivity plots
 
-Use **Positive objects (%)** with Group by → Image group for group percentages, or **Plate heatmap · positive objects (%)** for wells. Choose a measurement, for example `Aggregates: Positive`. The numerator counts measured objects with a value above zero. The denominator counts finite measurements in the current selection. Wells need HCS well metadata. Keep all classes selected when the classification is itself based on positivity. A point on a group bar represents one image.
+Use **Objects meeting threshold** with Group by → Image group for group percentages, or **Plate heatmap · positive objects (%)** for wells. Choose a measurement, for example `Aggregates: Positive`. Choose >, ≥, < or ≤ and a numeric threshold. The default is > 0. The denominator counts finite measurements in the current selection. Wells need HCS well metadata. Keep all classes selected when the classification is itself based on positivity. A point on a group bar represents one image.
 
 ## Install
 
@@ -90,6 +90,8 @@ python -m pip install reportlab==4.4.10 resvg_py==0.5.0 in the interpreter confi
 installs these dependencies with its Python environment.
 
 ## Interactive analysis
+
+For a binary measurement choose a box plot with **Observations → Per image · share meeting threshold** and group by image group. Each dot is one field, so each field contributes equally to quartiles. A violin with fewer than five fields displays dots and the median instead of a density estimate. Use **Objects meeting threshold** to weight every measured object equally. **Y axis** offers percentages and fractions for proportions and histograms, and log scaling for positive values. Tables retain original units for log axes.
 
 Choose **Extensions → CI Analysis → Interactive Analysis…**. Use the current
 image or choose a set of project images. Select annotations or detections,

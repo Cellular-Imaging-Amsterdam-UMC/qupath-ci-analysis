@@ -87,6 +87,28 @@ def density_plot(rows, parts, config, title, output, stem):
             write_table(output, stem, title + " · density bins", ["Group", config["x"], config["y"], "Count"], table)]
 
 
+def matching(config, sample):
+    cmp = {"GT": np.greater, "GE": np.greater_equal, "LT": np.less, "LE": np.less_equal}
+    return cmp[config.get("comparison", "GT")](sample, config.get("threshold", 0))
+
+
+def criterion(config):
+    sign = {"GT": ">", "GE": "≥", "LT": "<", "LE": "≤"}[config.get("comparison", "GT")]
+    return f"{config['x']} {sign} {config.get('threshold', 0):g}"
+
+
+def by_image(points):
+    images = {}
+    for p in points:
+        images.setdefault(p["Image index"], []).append(p)
+    return images.values()
+
+
+def count(points):
+    # A blank ID records an included field with no objects of the selected classes.
+    return sum(p.get("Object ID", "present") != "" for p in points)
+
+
 def regular(rows, config, output, stem):
     kind = config["plot"]
     title = config["title"] or TITLES[kind]
@@ -95,9 +117,24 @@ def regular(rows, config, output, stem):
     parts = segments(rows, group)
     if kind == "DENSITY":
         return density_plot(rows, parts, config, title, output, stem)
+    scale = config.get("axis", "LINEAR")
+    share = scale in ("PERCENT", "FRACTION")
+    factor = 100 if scale == "PERCENT" else 1
+    suffix = {"LINEAR": "", "LOG": " (log scale)", "PERCENT": " (%)", "FRACTION": " (fraction)"}[scale]
+
+    def scaled(numbers):
+        arr = np.asarray(numbers)
+        if share and (np.any(arr < 0) or np.any(arr > 1)):
+            raise ValueError(f"{title} needs proportions from 0 to 1. Choose Linear or a per-image threshold.")
+        if scale == "LOG" and np.any(arr <= 0):
+            raise ValueError(f"{title} has zero or negative values. Choose Linear to retain all observations.")
+        return arr * factor
+
     category_plot = kind in {"BOX", "VIOLIN", "BAR"}
     width = max(7.5, len(parts) * 0.30) if category_plot else 7.5
     fig, axis = plt.subplots(figsize=(width, 5), layout="constrained")
+    if scale == "LOG":
+        axis.set_yscale("log")
     labels = list(parts)
     color = [COLORS[i % len(COLORS)] for i in range(len(parts))]
     headers = [f"X ({x_name})" if column == "X" and x_name else f"Y ({y_name})"
@@ -106,37 +143,85 @@ def regular(rows, config, output, stem):
     if kind == "HISTOGRAM":
         edges = np.histogram_bin_edges(values(rows, "X"), bins=config["bins"])
         headers, table = ["Group", "Bin start", "Bin end", "Count"], []
+        ylabel = ("Within group" if share else "Object count") + suffix
+        if share:
+            headers.append(ylabel)
         for (label, series), fill in zip(parts.items(), color):
-            counts, _, _ = axis.hist(values(series, "X"), bins=edges, alpha=0.56, color=fill, label=label)
-            table.extend((label, left, right, int(count)) for left, right, count in zip(edges, edges[1:], counts))
-        axis.set(xlabel=x_name, ylabel="Object count")
+            counts, _ = np.histogram(values(series, "X"), bins=edges)
+            heights = counts * factor / len(series) if share else counts
+            axis.bar(edges[:-1], heights, width=np.diff(edges), align="edge", alpha=0.56, color=fill, label=label)
+            for left, right, n, h in zip(edges, edges[1:], counts, heights):
+                table.append([label, left, right, int(n)] + ([h] if share else []))
+        axis.set(xlabel=x_name, ylabel=ylabel)
     elif kind in {"BOX", "VIOLIN"}:
-        data = [values(series, "X") for series in parts.values()]
+        unit = config.get("unit", "OBJECT")
+        ylabel = {"OBJECT": x_name, "IMAGE_MEAN": "Image mean · " + x_name,
+                  "IMAGE_POSITIVE": "Per image · " + criterion(config), "IMAGE_COUNT": "Objects per image"}[unit] + suffix
+        if unit == "OBJECT":
+            data = [scaled(values(series, "X")) for series in parts.values()]
+            if share:
+                headers[4] = ylabel
+                table = ([float(row[k])*factor if k == "X" else row[k] for k in OBJECT_COLUMNS] for row in rows)
+            if set(values(rows, "X")) <= {0, 1}:
+                axis.set_xlabel("Binary data · choose per-image threshold shares to compare fields", color="#6c4a28")
+        else:
+            data, table = [], []
+            headers = ["Group", "Image"] + ([] if unit=="IMAGE_COUNT" else ["Objects"]) + (["Matching"] if unit == "IMAGE_POSITIVE" else []) + [ylabel]
+            for label, series in parts.items():
+                observations = []
+                for field in by_image(series):
+                    n = count(field)
+                    row = [label, field[0]["Image"]] + ([] if unit=="IMAGE_COUNT" else [n])
+                    if unit == "IMAGE_COUNT":
+                        value = n
+                    elif unit == "IMAGE_POSITIVE":
+                        hits = int(matching(config, values(field,"X")).sum())
+                        value = hits / n
+                        row.append(hits)
+                    else:
+                        value = np.mean(values(field, "X"))
+                    observations.append(value)
+                    table.append(row + [value * factor])
+                data.append(scaled(observations))
         positions = range(1, len(data) + 1)
         if kind == "BOX":
-            boxes = axis.boxplot(data, positions=list(positions), patch_artist=True)
+            boxes = axis.boxplot(data, positions=list(positions), patch_artist=True, showfliers=unit=="OBJECT", medianprops={"color":"#193e42","linewidth":1.8})
             for box, fill in zip(boxes["boxes"], color):
                 box.set(facecolor=fill, alpha=0.65)
         else:
             for index, (sample, fill) in enumerate(zip(data, color), 1):
-                if len(sample) < 2 or np.all(sample == sample[0]):
+                if unit != "OBJECT" and (len(sample) < 5 or np.ptp(sample)==0):
+                    axis.hlines(np.median(sample),index-.22,index+.22,color=fill,lw=2.2)
+                elif len(sample) < 2 or np.all(sample == sample[0]):
                     axis.scatter(index, sample[0], color=fill, zorder=3)
                 else:
                     violin = axis.violinplot(sample, positions=[index], showmedians=True)
                     violin["bodies"][0].set_facecolor(fill)
         axis.set_xticks(list(positions), labels)
-        axis.set(ylabel=x_name)
+        if unit != "OBJECT":
+            for i, (sample, fill) in enumerate(zip(data,color),1):
+                offsets=np.linspace(-.14,.14,len(sample)) if len(sample)>1 else [0]
+                axis.scatter(i+np.array(offsets),sample,color=fill,edgecolor="white",linewidth=.9,s=42,zorder=4)
+            axis.set_xlabel("One dot per image" + (" · median only for groups below five images" if kind=="VIOLIN" else ""))
+        axis.set(ylabel=ylabel)
     elif kind == "BAR":
         summary = config["summary"]
         if summary == "COUNT":
-            numbers = [len(series) for series in parts.values()]
+            numbers = [count(series) for series in parts.values()]
+            if share:
+                total=sum(numbers)
+                if not total:
+                    raise ValueError("No matching objects for the denominator.")
+                numbers = [n/total for n in numbers]
             ylabel = "Object count"
         else:
             statistic = np.mean if summary == "MEAN" else np.median
             numbers = [statistic(values(series, "X")) for series in parts.values()]
             ylabel = f"{summary.title()} · {x_name}"
+        numbers = scaled(numbers)
+        ylabel = ("Share of objects" if share and summary=="COUNT" else ylabel) + suffix
         if summary == "COUNT":
-            headers = ["Group", "Object count"]
+            headers = ["Group", ylabel]
             table = list(zip(labels, numbers))
         else:
             headers = ["Group", "Objects", ylabel]
@@ -145,9 +230,12 @@ def regular(rows, config, output, stem):
         axis.set(ylabel=ylabel)
     elif kind == "SCATTER":
         for (label, series), fill in zip(parts.items(), color):
-            axis.scatter(values(series, "X"), values(series, "Y"), s=11, alpha=0.6,
+            axis.scatter(values(series, "X"), scaled(values(series, "Y")), s=11, alpha=0.6,
                          linewidths=0, rasterized=len(series) > 50000, color=fill, label=label)
-        axis.set(xlabel=x_name, ylabel=y_name)
+        axis.set(xlabel=x_name, ylabel=y_name + suffix)
+        if share:
+            headers[5] = y_name + suffix
+            table = ([float(row[k])*factor if k == "Y" else row[k] for k in OBJECT_COLUMNS] for row in rows)
     if not category_plot and group != "NONE":
         axis.legend(loc="best", frameon=False, fontsize="small")
     if category_plot and (len(labels) > 4 or any(len(label) > 12 for label in labels)):
@@ -195,13 +283,16 @@ def positivity(rows, config, output, stem):
     import re
     from collections import defaultdict
 
+    fraction=config.get("axis")=="FRACTION" and config["plot"]=="POSITIVE"
+    full=1 if fraction else 100
+    unit="fraction" if fraction else "%"
     def tally(points):
         n = len(points)
-        pos = sum(float(p["X"]) > 0 for p in points)
-        return len({p["Image index"] for p in points}), n, pos, pos * 100.0 / n
+        pos = int(matching(config, values(points,"X")).sum())
+        return len({p["Image index"] for p in points}), n, pos, pos * full / n
 
     measurement = config["x"]
-    title = config["title"] or (measurement + " · positive objects (%)")
+    title = config["title"] or (criterion(config) + " (" + unit + ")")
     if config["plot"] == "POSITIVE":
         parts = segments(rows, config["group"])
         fig, ax = plt.subplots(figsize=(11, max(3.5, len(parts)*0.55 + 1.5)), constrained_layout=True)
@@ -219,15 +310,15 @@ def positivity(rows, config, output, stem):
                            edgecolors="#153f40", facecolors="white", s=32, zorder=3)
         ax.set_yticks(range(len(parts)), list(parts))
         ax.invert_yaxis()
-        ax.set_xlim(left=0, right=min(100,max(5,ax.get_xlim()[1]*1.05)))
+        ax.set_xlim(left=0, right=min(full,max(.05*full,ax.get_xlim()[1]*1.05)))
         for i, row in enumerate(result):
-            ax.text(1.015,i,f"{row[-1]:.2f}%",transform=ax.get_yaxis_transform(),va="center",weight="bold")
+            ax.text(1.015,i,f"{row[-1]:.4f}" if fraction else f"{row[-1]:.2f}%",transform=ax.get_yaxis_transform(),va="center",weight="bold")
         ax.set_title(title, loc="left", weight="bold", pad=15)
-        ax.set_xlabel("Positive objects (%)   ·   bars pool objects, dots show individual images")
+        ax.set_xlabel(f"{criterion(config)} ({unit})   ·   bars pool objects, dots show individual images")
         ax.set_axisbelow(True)
         ax.grid(axis="x", alpha=.18)
         return [write_chart(fig, output, stem, title), write_table(output, stem, title,
-                ["Group", "Images", "Measured", "Positive", "Percent"], result)]
+                ["Group", "Images", "Measured", "Positive", "Fraction" if fraction else "Percent"], result)]
 
     plates = defaultdict(lambda: defaultdict(list))
     for p in rows:
@@ -275,7 +366,7 @@ def positivity(rows, config, output, stem):
         key=stem if len(plates)==1 else f"{stem}-{number:02d}"
         heading=title+(" · "+plate if plate else "")
         ax.set_title(heading,loc="left",weight="bold",pad=16)
-        ax.set_xlabel("Grey = no measured objects in this selection   ·   each well pools all included fields",labelpad=12)
+        ax.set_xlabel(criterion(config)+"   ·   grey = no measured objects   ·   wells pool included fields",labelpad=12)
         fig.colorbar(ScalarMappable(norm=norm,cmap=cmap),ax=ax,shrink=.8,label="Positive objects (%)")
         items.extend([write_chart(fig,output,key,heading),write_table(output,key,heading,
                       ["Plate","Well","Images","Measured","Positive","Percent"],result)])
