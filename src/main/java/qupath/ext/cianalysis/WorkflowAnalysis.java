@@ -60,8 +60,10 @@ public final class WorkflowAnalysis {
                 var input = AnalysisInput.snapshot("Workflow tables", project, (root, activeJob) -> {
                     var request = aggregate(project, entries, annotations, detections, root, activeJob, progress);
                     var sources = request.getAsJsonObject("sources");
-                    copyResultTables(archives, root, activeJob, sources);
-                    if (sources.isEmpty()) throw new IOException("No object measurements or connected result tables are available.");
+                    var movies=new JsonObject();
+                    copyResultTables(archives, root, activeJob, sources, movies);
+                    if(!movies.isEmpty())request.add("movies",movies);
+                    if (sources.isEmpty() && movies.isEmpty()) throw new IOException("No object measurements or connected result tables are available.");
                     return request;
                 });
                 save(job, interpreter, script, input, directory, progress);
@@ -70,7 +72,7 @@ public final class WorkflowAnalysis {
         return entries;
     }
 
-    private static void copyResultTables(Map<String, Path> archives, Path root, ScriptJob job, JsonObject sources)
+    private static void copyResultTables(Map<String, Path> archives, Path root, ScriptJob job, JsonObject sources, JsonObject movies)
             throws IOException, InterruptedException {
         var folder = root.resolve("input");
         for (var entry : archives.entrySet()) {
@@ -79,6 +81,14 @@ public final class WorkflowAnalysis {
             try (var result = ArchivedResults.load(entry.getValue(), false).results()) {
                 for (var item : result.items()) {
                     job.checkCancelled();
+                    if (item.kind()==AnalysisResults.Kind.MOVIE && item.path()!=null && item.error()==null){
+                        AnalysisResults.validateMovie(item.path());
+                        var key=entry.getKey()+"_"+movies.size();
+                        var filename=key+".gif";
+                        Files.copy(item.path(),folder.resolve(filename));
+                        movies.addProperty(key,"input/"+filename);
+                        continue;
+                    }
                     if (item.kind() != AnalysisResults.Kind.TABLE || item.path() == null || item.error() != null) continue;
                     var source = item.path();
                     var schema = DelimitedText.inspect(source, DelimitedText.Separator.AUTO);
@@ -156,7 +166,7 @@ public final class WorkflowAnalysis {
         }
         var request = new JsonObject();
         request.addProperty("version", 1);
-        request.addProperty("input_label", "Workflow · " + entries.size() + " images");
+        request.addProperty("input_label", entries.isEmpty() ? "Workflow · Connected results" : "Workflow · " + entries.size() + " images");
         request.addProperty("aggregate", true);
         request.addProperty("image_count", entries.size());
         request.add("sources", sources);

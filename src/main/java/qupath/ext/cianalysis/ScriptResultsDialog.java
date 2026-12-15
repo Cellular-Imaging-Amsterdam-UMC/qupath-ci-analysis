@@ -73,7 +73,7 @@ final class ScriptResultsDialog {
                     pane.setDisable(false);
                     pane.log(loaded.text());
                     pane.complete(loaded.results(), AnalysisResults.string(
-                            loaded.results().provenance().request(), "input_label", "Workflow analysis"));
+                            loaded.results().provenance().request(), "input_label", "Workflow analysis").replace("Workflow · 0 images", "Workflow · Connected results"));
                     status.setText("Ready");
                 });
             } catch (Exception error) {

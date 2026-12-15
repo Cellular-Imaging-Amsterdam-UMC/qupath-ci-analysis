@@ -42,3 +42,9 @@ https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/extensions.ht
 ## Positive fractions
 
 Use CI Analysis 0.5.13 for threshold charts. POSITIVE and PLATE_POSITIVE pool finite X values. The default comparison is GT with threshold 0. Accept GT, GE, LT or LE and a finite numeric threshold. Include positive and negative targets in the denominator. BOX and VIOLIN accept unit OBJECT, IMAGE_COUNT, IMAGE_MEAN or IMAGE_POSITIVE. For a binary flag choose IMAGE_POSITIVE, axis PERCENT or FRACTION and group IMAGE_GROUP. Use axis LOG only for strictly positive observations. Plot previews page independently of images. Saved run results belong to the selected workflow snapshot. Run deletion requires confirmation in QuPath, including removal of any listed project images.
+
+## Time series and animated results
+
+Use plot TIME with summary COUNT, MEAN or MEDIAN. Counts include empty frames. Use Frame (1-based) and Elapsed time (min) as numeric axes when available. Choose the 1-based timepoint for spatial maps. Use linear time, with frame number if physical timing is missing.
+
+An animated GIF in output/ appears under Movies. Use kind movie in results.json. Use 2–5000 frames with at most 48 million decoded pixels in total per movie. Connected movies appear as relative input paths in request.movies. Copy only the requested movies into output/. Save Results exports GIFs with images.

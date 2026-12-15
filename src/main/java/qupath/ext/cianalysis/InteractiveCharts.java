@@ -24,7 +24,7 @@ final class InteractiveCharts {
     static final int MAX_PLOTS = 24;
 
     enum Plot {
-        HISTOGRAM("Histogram"), BOX("Box plot"), VIOLIN("Violin plot"), BAR("Bar chart"),
+        TIME("Time series"), HISTOGRAM("Histogram"), BOX("Box plot"), VIOLIN("Violin plot"), BAR("Bar chart"),
         SCATTER("2D scatter plot"), DENSITY("2D density plot"), SPATIAL("Spatial measurement maps"),
         POSITIVE("Objects meeting threshold"), PLATE_POSITIVE("Plate heatmap · positive objects (%)");
         private final String label;
@@ -116,7 +116,7 @@ final class InteractiveCharts {
         }
 
         static boolean needsX(Plot plot, Summary summary,Unit unit) {
-            return !(plot.distribution() && unit==Unit.IMAGE_COUNT) && (plot!=Plot.BAR || summary!=Summary.COUNT);
+            return !(plot.distribution() && unit==Unit.IMAGE_COUNT) && ((plot!=Plot.BAR && plot!=Plot.TIME) || summary!=Summary.COUNT);
         }
         boolean needsX() { return needsX(plot, summary,unit); }
 
@@ -143,7 +143,12 @@ final class InteractiveCharts {
     static List<String> numericNames(ImageData<BufferedImage> image, boolean annotations) {
         if (image == null) return List.of();
         var model = measurements(image, objects(image, annotations));
-        return model.getAllNames().stream().filter(model::isNumericMeasurement).sorted().toList();
+        var columns = new java.util.TreeSet<>(model.getAllNames().stream().filter(model::isNumericMeasurement).toList());
+        if (image.getServer().nTimepoints()>1) {
+            columns.add("Frame (1-based)");
+            if (!timeline(image).isEmpty()) columns.add("Elapsed time (min)");
+        }
+        return List.copyOf(columns);
     }
 
     static List<String> classNames(ImageData<BufferedImage> image, boolean annotations) {
@@ -203,7 +208,7 @@ final class InteractiveCharts {
             var maps = new JsonArray();
             try (var writer = Files.newBufferedWriter(rows)) {
                 DelimitedText.writeRow(writer, List.of("Image index", "Image", AnalysisInput.IMAGE_GROUP, "Classification", "Object ID", "X", "Y",
-                        "Image X (px)", "Image Y (px)", "Plate", "Well"), '\t');
+                        "Image X (px)", "Image Y (px)", "Plate", "Well", "Frame", "Minutes"), '\t');
                 if (live != null) {
                     var group = live.image.imageGroup();
                     if (settings.imageGroups().isEmpty() || settings.imageGroups().contains(groupLabel(group)))
@@ -244,6 +249,23 @@ final class InteractiveCharts {
         return request;
     }
 
+    private static List<Double> timeline(ImageData<BufferedImage> image) {
+        var cal=image.getServer().getPixelCalibration();
+        var times=new ArrayList<Double>();
+        for(int t=0;t<image.getServer().nTimepoints();t++){
+            double minutes=(cal.getTimepoint(t)-cal.getTimepoint(0))*cal.getTimeUnit().toNanos(1)/60e9;
+            if(!Double.isFinite(minutes) || t>0 && minutes<=times.getLast())return List.of();
+            times.add(minutes);
+        }
+        return times;
+    }
+
+    private static double timeValue(String name,int t,List<Double> times) {
+        if("Frame (1-based)".equals(name))return t+1;
+        if("Elapsed time (min)".equals(name) && t>=0 && t<times.size())return times.get(t);
+        return Double.NaN;
+    }
+
     private static void writeImage(Settings settings, ImageData<BufferedImage> image, String imageName, String imageGroup,
             ProjectImageEntry<BufferedImage> entry, AnalysisInput background,
             int index, Path directory, Path root, BufferedWriter writer, JsonArray maps, ScriptJob job)
@@ -254,9 +276,16 @@ final class InteractiveCharts {
         if(metadata.containsKey("HCS replicate")) plate+=" · "+metadata.get("HCS replicate");
         var objects = objects(image, settings.annotations()).stream()
                 .filter(object -> settings.classes().isEmpty() || settings.classes().contains(classification(object))).toList();
+        var times=timeline(image);
+        if (settings.plot()==Plot.TIME) {
+            // Frame rows keep empty frames in counts. Missing intensities remain gaps.
+            for(int t=0;t<image.getServer().nTimepoints();t++)
+                DelimitedText.writeRow(writer,List.of(Integer.toString(index),imageName,imageGroup,"","","","","","",plate,well,
+                        Integer.toString(t+1),times.isEmpty()?"":times.get(t).toString()),'\t');
+        }
         if (objects.isEmpty()) {
-            if(!settings.needsX() && settings.group()!=Group.CLASS && settings.group()!=Group.GROUP_CLASS)
-                DelimitedText.writeRow(writer,List.of(Integer.toString(index),imageName,imageGroup,"","","","","","",plate,well),'\t');
+            if(settings.plot()!=Plot.TIME && !settings.needsX() && settings.group()!=Group.CLASS && settings.group()!=Group.GROUP_CLASS)
+                DelimitedText.writeRow(writer,List.of(Integer.toString(index),imageName,imageGroup,"","","","","","",plate,well,"",""),'\t');
             return;
         }
         var spatial = settings.plot() == Plot.SPATIAL;
@@ -267,8 +296,9 @@ final class InteractiveCharts {
         var row = new ArrayList<String>(9);
         for (var object : objects) {
             job.checkCancelled();
-            double x = xAvailable ? model.getNumericValue(object, settings.x()) : Double.NaN;
-            double y = yAvailable ? model.getNumericValue(object, settings.y()) : Double.NaN;
+            int frame=object.getROI()==null ? 0 : object.getROI().getT();
+            double x = xAvailable ? model.getNumericValue(object, settings.x()) : timeValue(settings.x(),frame,times);
+            double y = yAvailable ? model.getNumericValue(object, settings.y()) : timeValue(settings.y(),frame,times);
             if (settings.needsX() && !Double.isFinite(x) || settings.plot().needsY() && !Double.isFinite(y)) continue;
             var roi = object.getROI();
             var label = classification(object);
@@ -288,11 +318,18 @@ final class InteractiveCharts {
             row.add(roi == null ? "" : Double.toString(roi.getCentroidY()));
             row.add(plate);
             row.add(well);
+            row.add(Integer.toString(frame+1));
+            row.add(frame>=0 && frame<times.size()?times.get(frame).toString():"");
             DelimitedText.writeRow(writer, row, '\t');
         }
         if (!mapped.isEmpty()) {
             var heading = settings.group() == Group.IMAGE_GROUP || settings.group() == Group.GROUP_CLASS
                     ? groupLabel(imageGroup) + " · " + imageName : imageName;
+            if(image.getServer().nTimepoints()>1) {
+                heading += " · T " + settings.t();
+                if (settings.t()<=times.size())
+                    heading += String.format(java.util.Locale.ROOT, " (%.2f min)",times.get(settings.t()-1));
+            }
             MeasurementMaps.render(settings, background, heading, index, mapped, directory, root, maps, job);
         }
     }

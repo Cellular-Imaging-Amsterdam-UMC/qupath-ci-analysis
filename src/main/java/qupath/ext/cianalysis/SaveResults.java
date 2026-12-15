@@ -36,7 +36,7 @@ public final class SaveResults {
         boolean sameAsPdf() { return text == pdfText && tables == pdfTables && plots == pdfPlots && images == pdfImages; }
         Selection forPdf() { return new Selection(pdfText, pdfTables, pdfPlots, pdfImages, false, false, false, false, false); }
         boolean includes(AnalysisResults.Kind kind) {
-            return switch (kind) { case TABLE -> tables; case PLOT -> plots; case IMAGE -> images; };
+            return switch (kind) { case TABLE -> tables; case PLOT -> plots; case IMAGE, MOVIE -> images; };
         }
     }
 
@@ -45,7 +45,7 @@ public final class SaveResults {
         var text = option("Console text", settings.text());
         var tables = option("Tables (CSV)", settings.tables());
         var plots = option("Plots (PNG / SVG)", settings.plots());
-        var images = option("Images (PNG)", settings.images());
+        var images = option("Images and movies (PNG, GIF)", settings.images());
         var pdf = option("Combined PDF report", settings.pdf());
         var pdfText = option("Text", settings.pdfText());
         var pdfTables = option("Tables", settings.pdfTables());

@@ -227,7 +227,7 @@ final class InteractiveAnalysisWindow {
             visible(xField, InteractiveCharts.Settings.needsX(plot, summary.getValue(),u));
             visible(yField, plot.needsY());
             visible(mapOptions, plot == InteractiveCharts.Plot.SPATIAL);
-            visible(statistic, plot == InteractiveCharts.Plot.BAR);
+            visible(statistic, plot == InteractiveCharts.Plot.BAR || plot == InteractiveCharts.Plot.TIME);
             visible(binField, plot.usesBins());
             visible(planes, plot == InteractiveCharts.Plot.SPATIAL);
         };

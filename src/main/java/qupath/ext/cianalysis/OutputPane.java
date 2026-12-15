@@ -58,6 +58,7 @@ final class OutputPane extends VBox {
     private final ResultView tables;
     private final ResultView plots;
     private final ResultView images;
+    private final ResultView movies;
     private AnalysisResults results;
 
     OutputPane(Stage stage, QuPathGUI qupath, Executor files, Consumer<String> status) {
@@ -96,6 +97,7 @@ final class OutputPane extends VBox {
         textTab = new Tab("Text", new VBox(8, text, new HBox(6, saveText, copyText)));
         tables = new ResultView("Tables", AnalysisResults.Kind.TABLE);
         plots = new ResultView("Plots", AnalysisResults.Kind.PLOT);
+        movies = new ResultView("Movies", AnalysisResults.Kind.MOVIE);
         images = new ResultView("Images", AnalysisResults.Kind.IMAGE);
         tabs = new TabPane(textTab, tables.tab, plots.tab, images.tab);
         tabs.setId("analysis-output-tabs");
@@ -128,6 +130,9 @@ final class OutputPane extends VBox {
         context.setText(label);
         tables.fill(latest.items());
         plots.fill(latest.items());
+        movies.fill(latest.items());
+        tabs.getTabs().remove(movies.tab);
+        if (!movies.items.getItems().isEmpty()) tabs.getTabs().add(movies.tab);
         images.fill(latest.items());
         if (!images.items.getItems().isEmpty() && !tabs.getTabs().contains(images.tab))
             tabs.getTabs().add(images.tab);
@@ -137,6 +142,7 @@ final class OutputPane extends VBox {
         } else if (latest.exitCode() == 0) {
             if (plots.items.getItems().stream().anyMatch(item -> item.error() == null))
                 tabs.getSelectionModel().select(plots.tab);
+            else if (!movies.items.getItems().isEmpty()) tabs.getSelectionModel().select(movies.tab);
             else if (!images.items.getItems().isEmpty())
                 tabs.getSelectionModel().select(images.tab);
             else if (!tables.items.getItems().isEmpty())
@@ -161,6 +167,8 @@ final class OutputPane extends VBox {
         tables.pendingRow = null;
         tables.fill(List.of());
         plots.fill(List.of());
+        movies.fill(List.of());
+        tabs.getTabs().remove(movies.tab);
         images.fill(List.of());
         if (previous != null)
             files.execute(previous::close);
@@ -410,6 +418,7 @@ final class OutputPane extends VBox {
                     } else {
                         Image loaded = null;
                         if (!item.svgOnly()) {
+                            if (kind == AnalysisResults.Kind.MOVIE) AnalysisResults.validateMovie(item.path());
                             try (var stream = Files.newInputStream(item.path())) {
                                 loaded = new Image(stream);
                                 if (loaded.isError())
@@ -519,8 +528,8 @@ final class OutputPane extends VBox {
             boolean plot = kind == AnalysisResults.Kind.PLOT;
             save.setDisable(!available);
             copy.setDisable(!available);
-            save.setText(vector ? "Save SVG…" : plot ? "Save PNG…" : "Save…");
-            copy.setText(vector ? "Copy SVG" : plot ? "Copy PNG" : "Copy");
+            save.setText(kind==AnalysisResults.Kind.MOVIE ? "Save GIF…" : vector ? "Save SVG…" : plot ? "Save PNG…" : "Save…");
+            copy.setText(kind==AnalysisResults.Kind.MOVIE ? "Copy frame" : vector ? "Copy SVG" : plot ? "Copy PNG" : "Copy");
             saveSvg.setVisible(plot && !vector);
             copySvg.setVisible(plot && !vector);
             var svgAvailable = item != null && item.error() == null && (image != null || item.svg() != null);
@@ -547,6 +556,8 @@ final class OutputPane extends VBox {
             var filename = resultFilename(item);
             if (kind == AnalysisResults.Kind.TABLE) {
                 save(filename + ".csv", "Comma-separated table", "*.csv", target -> writeItem(item, target));
+            } else if (kind == AnalysisResults.Kind.MOVIE) {
+                save(filename + ".gif", "Animated GIF", "*.gif", target -> writeItem(item, target));
             } else {
                 save(filename + ".png", "PNG image", "*.png", target -> writeItem(item, target));
             }

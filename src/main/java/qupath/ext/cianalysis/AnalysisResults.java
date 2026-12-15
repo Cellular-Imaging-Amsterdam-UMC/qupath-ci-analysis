@@ -26,7 +26,7 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
     private static final int MAX_IMAGE_PIXELS = 24_000_000;
 
     enum Kind {
-        TABLE, PLOT, IMAGE
+        TABLE, PLOT, IMAGE, MOVIE
     }
 
     record Provenance(String script, JsonObject request, Instant started, ScriptLanguage language, String runtimeVersion) {}
@@ -126,10 +126,11 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
                     case "table" -> Kind.TABLE;
                     case "plot" -> Kind.PLOT;
                     case "image" -> Kind.IMAGE;
+                    case "movie" -> Kind.MOVIE;
                     default -> throw new IllegalArgumentException("Unknown result type: " + type);
                 };
-                if (inferred == null || (kind == Kind.TABLE) != (inferred == Kind.TABLE) || (kind == Kind.IMAGE && SvgPlot.isSvg(path)))
-                    throw new IOException("Use a CSV or TSV table, a PNG or SVG plot, or a PNG image.");
+                if (inferred == null || (kind == Kind.MOVIE) != (inferred == Kind.MOVIE) || (kind == Kind.TABLE) != (inferred == Kind.TABLE) || (kind == Kind.IMAGE && SvgPlot.isSvg(path)))
+                    throw new IOException("Use a CSV or TSV table, a PNG or SVG plot, a PNG image or an animated GIF.");
                 var source = string(json, "source", null);
                 var idColumn = string(json, "object_id_column", null);
                 var result = fileItem(kind, title, path, source, idColumn, output, string(json, "svg", null), job);
@@ -177,8 +178,8 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
                 }
                 return new Item(kind, title, png == null ? path : png, source, idColumn, null, null, null, null, path);
             }
-            if (kind != Kind.TABLE)
-                validatePng(path);
+            if (kind == Kind.MOVIE) validateMovie(path);
+            else if (kind != Kind.TABLE) validatePng(path);
             Path svg = null;
             if (kind == Kind.PLOT) {
                 try {
@@ -223,7 +224,29 @@ record AnalysisResults(RunFiles files, AnalysisInput input, List<Item> items, in
         var name = path.getFileName().toString().toLowerCase(Locale.ROOT);
         if (name.endsWith(".csv") || name.endsWith(".tsv"))
             return Kind.TABLE;
+        if (name.endsWith(".gif")) return Kind.MOVIE;
         return name.endsWith(".png") || SvgPlot.isSvg(path) ? Kind.PLOT : null;
+    }
+
+    static void validateMovie(Path path) throws IOException {
+        try(var stream = ImageIO.createImageInputStream(path.toFile())) {
+            var reader=ImageIO.getImageReadersByFormatName("gif").next();
+            try {
+                reader.setInput(stream);
+                int n=reader.getNumImages(true);
+                if(n<2 || n>5000) throw new IOException("Use an animated GIF with 2–5000 frames.");
+                var screen=reader.getStreamMetadata().getAsTree("javax_imageio_gif_stream_1.0");
+                long area=0;
+                for(var node=screen.getFirstChild();node!=null;node=node.getNextSibling()){
+                    if(node.getNodeName().equals("LogicalScreenDescriptor")){
+                        var attrs=node.getAttributes();
+                        area=Long.parseLong(attrs.getNamedItem("logicalScreenWidth").getNodeValue())
+                                *Long.parseLong(attrs.getNamedItem("logicalScreenHeight").getNodeValue());
+                    }
+                }
+                if(area<=0 || area*n>48_000_000L) throw new IOException("Movie exceeds 48 million decoded pixels. Reduce frame size or count.");
+            } finally { reader.dispose(); }
+        }
     }
 
     private static void validatePng(Path path) throws IOException {

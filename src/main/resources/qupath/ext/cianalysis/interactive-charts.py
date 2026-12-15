@@ -109,7 +109,59 @@ def count(points):
     return sum(p.get("Object ID", "present") != "" for p in points)
 
 
+def time_series(rows, config, output, stem):
+    from collections import defaultdict
+    frames = [r for r in rows if not r["Object ID"]]
+    measured = [r for r in rows if r["Object ID"]]
+    if not frames:
+        raise ValueError("No timeline was found. Check the image selection.")
+    physical = all(r["Minutes"] for r in frames)
+    key = "Minutes" if physical else "Frame"
+    summary = config["summary"]
+    ylabel = "Objects" if summary == "COUNT" else summary.title() + " · " + config["x"]
+    title = config["title"] or ylabel + " over time"
+    parts = segments(measured, config["group"])
+    if config["group"] not in ("CLASS", "GROUP_CLASS"):
+        for name in segments(frames,config["group"]):
+            parts.setdefault(name,[])
+    if not parts:
+        raise ValueError("No objects match the selected classes.")
+    table=[]
+    fig,ax=plt.subplots(figsize=(9,5),layout="constrained")
+    for i,(name,points) in enumerate(parts.items()):
+        members={r["Image index"] for r in points}
+        if config["group"] in ("CLASS","NONE"):
+            members={r["Image index"] for r in frames}
+        elif config["group"]=="IMAGE_GROUP":
+            members={r["Image index"] for r in frames if (r["Image group"] or "(Ungrouped)")==name}
+        elif config["group"]=="IMAGE":
+            members={r["Image index"] for r in frames if r["Image"]==name}
+        samples=defaultdict(list)
+        for r in points:
+            samples[(r["Image index"],r["Frame"])].append(1 if summary=="COUNT" else float(r["X"]))
+        grouped=defaultdict(list)
+        for row in frames:
+            if row["Image index"] not in members: continue
+            t=float(row[key])
+            v=samples[row["Image index"],row["Frame"]]
+            grouped[t].extend(v)
+        x=sorted(grouped)
+        y=[len(grouped[t]) if summary=="COUNT" else
+           (np.median if summary=="MEDIAN" else np.mean)(grouped[t]) if grouped[t] else np.nan for t in x]
+        for t,v in zip(x,y):
+            table.append([name,t,len(grouped[t]),v if np.isfinite(v) else ""])
+        ax.plot(x,y,label=name,lw=2,marker="o" if len(x)<35 else None,color=COLORS[i%len(COLORS)])
+    ax.set_xlabel("Elapsed time (min)" if physical else "Frame (1-based)")
+    ax.set_ylabel(ylabel)
+    ax.set_title(title,loc="left",weight="bold")
+    if summary=="COUNT": ax.set_ylim(bottom=0)
+    if len(parts)>1:ax.legend(frameon=False)
+    ax.grid(axis="y",alpha=.18)
+    return [write_chart(fig,output,stem,title),write_table(output,stem,title+" · time series",["Group",key,"N",ylabel],table)]
+
+
 def regular(rows, config, output, stem):
+    if config["plot"]=="TIME": return time_series(rows,config,output,stem)
     kind = config["plot"]
     title = config["title"] or TITLES[kind]
     x_name, y_name = config["x"], config["y"]
