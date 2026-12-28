@@ -47,7 +47,11 @@ public final class CIAnalysisExtension implements QuPathExtension {
         interactive.setOnAction(event -> InteractiveAnalysisWindow.show(qupath));
         var export = CiUi.item("Export project data…");
         export.setOnAction(event -> ProjectExport.show(qupath, qupath.getStage()));
-        menu.getItems().addAll(open, interactive, export);
+        var plate = CiUi.item("Plate Analysis…", Icon.view(18));
+        plate.setOnAction(event -> ReportWindow.show(ReportEngine.Type.PLATE, qupath));
+        var track = CiUi.item("Track Analysis…", Icon.view(18));
+        track.setOnAction(event -> ReportWindow.show(ReportEngine.Type.TRACK, qupath));
+        menu.getItems().addAll(open, interactive, plate, track, export);
         Thread.ofVirtual().name("ci-analysis-cleanup").start(RunFiles::cleanStale);
         CiGuide.install(qupath, menu);
     }

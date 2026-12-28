@@ -24,17 +24,17 @@ final class InteractiveCharts {
     static final int MAX_PLOTS = 24;
 
     enum Plot {
-        HISTOGRAM("Histogram"), TIME("Time series"), BOX("Box plot"), VIOLIN("Violin plot"), BAR("Bar chart"),
+        HISTOGRAM("Histogram"), TIME("Time series"), AUTOCORRELATION("Time autocorrelation"), SUPERPLOT("SuperPlot · replicates"), BOX("Box plot"), VIOLIN("Violin plot"), BAR("Bar chart"),
         SCATTER("2D scatter plot"), DENSITY("2D density plot"), SPATIAL("Spatial measurement maps"),
         POSITIVE("Objects meeting threshold"), PLATE_POSITIVE("Plate heatmap · positive objects (%)");
         private final String label;
         Plot(String label) { this.label = label; }
         @Override public String toString() { return label; }
-        boolean distribution(){return this==BOX || this==VIOLIN;}
+        boolean distribution(){return this==BOX || this==VIOLIN || this==SUPERPLOT;}
         boolean hasAxis(){return distribution() || this==BAR || this==SCATTER || this==HISTOGRAM || this==POSITIVE;}
         boolean positivity() {return this==POSITIVE || this==PLATE_POSITIVE;}
         boolean needsY() { return this == SCATTER || this == DENSITY; }
-        boolean usesBins() { return this == HISTOGRAM || this == DENSITY; }
+        boolean usesBins() { return this == HISTOGRAM || this == DENSITY || this == AUTOCORRELATION; }
     }
 
     enum Group {
@@ -72,14 +72,41 @@ final class InteractiveCharts {
         public String toString(){return label;}
     }
 
+    record Replicate(String name, String condition, String biological, String technical) {}
+    record Design(String conditionKey, String biologicalKey, String technicalKey, java.util.Map<String,Replicate> rows) {
+        Design {
+            conditionKey = clean(conditionKey, AnalysisInput.IMAGE_GROUP);
+            biologicalKey = clean(biologicalKey,"Biological replicate");
+            technicalKey = clean(technicalKey,"Technical replicate");
+            if(conditionKey.equalsIgnoreCase(biologicalKey) || conditionKey.equalsIgnoreCase(technicalKey)
+                    || biologicalKey.equalsIgnoreCase(technicalKey))
+                throw new IllegalArgumentException("Use separate metadata keys for condition and both replicate levels.");
+            rows = rows==null? java.util.Map.of():java.util.Map.copyOf(rows);
+        }
+        private static String clean(String key,String fallback){return key==null||key.isBlank()?fallback:key.strip();}
+        static Design defaults(){return new Design(null,null,null,null);}
+        Replicate resolve(ProjectImageEntry<?> entry,String name,String imageGroup) {
+            var meta=entry==null?java.util.Map.<String,String>of():entry.getMetadata();
+            var manual=entry==null?null:rows.get(entry.getID());
+            if(manual!=null && name.equals(manual.name()))return manual;
+            String group=conditionKey.equals(AnalysisInput.IMAGE_GROUP)?imageGroup:meta.getOrDefault(conditionKey,"");
+            String sample=meta.getOrDefault(biologicalKey,"");
+            String well=meta.getOrDefault(technicalKey,"");
+            if(well.isBlank() && technicalKey.equals("Technical replicate") && meta.containsKey("HCS well"))
+                well=meta.getOrDefault("HCS plate","")+" / "+meta.get("HCS well");
+            return new Replicate(name,group,sample,well);
+        }
+    }
+
     record Settings(Plot plot, boolean annotations, String x, String y, Group group, Summary summary,
                     int bins, String title, int z, int t, List<String> classes, String lut,
                     Double displayMin, Double displayMax, boolean excludeOutside, Double opacity, List<String> imageGroups,
-                    Unit unit, Axis axis, Comparison comparison, Double threshold) {
+                    Unit unit, Axis axis, Comparison comparison, Double threshold, Design design) {
         Settings {
             if (plot == null || group == null || summary == null)
                 throw new IllegalArgumentException("Select a plot type, grouping and statistic.");
             if(!plot.distribution() || unit==null)unit=Unit.OBJECT;
+            design=plot==Plot.SUPERPLOT ? (design==null?Design.defaults():design) : null;
             if(!plot.hasAxis() || axis==null)axis=Axis.LINEAR;
             boolean share=plot.positivity() || unit==Unit.IMAGE_POSITIVE;
             if(share && axis!=Axis.FRACTION)axis=Axis.PERCENT;
@@ -93,7 +120,7 @@ final class InteractiveCharts {
             title = title == null ? "" : title.strip();
             classes = classes == null ? List.of() : List.copyOf(classes);
             imageGroups = imageGroups == null ? List.of() : List.copyOf(imageGroups);
-            if (plot == Plot.PLATE_POSITIVE) group=Group.NONE;
+            if (plot == Plot.PLATE_POSITIVE || plot==Plot.SUPERPLOT) group=Group.NONE;
             else if (group == Group.NONE) {
                 if (imageGroups.size() > 1) group = classes.size() > 1 ? Group.GROUP_CLASS : Group.IMAGE_GROUP;
                 else if (classes.size() > 1) group = Group.CLASS;
@@ -208,7 +235,7 @@ final class InteractiveCharts {
             var maps = new JsonArray();
             try (var writer = Files.newBufferedWriter(rows)) {
                 DelimitedText.writeRow(writer, List.of("Image index", "Image", AnalysisInput.IMAGE_GROUP, "Classification", "Object ID", "X", "Y",
-                        "Image X (px)", "Image Y (px)", "Plate", "Well", "Frame", "Minutes"), '\t');
+                        "Image X (px)", "Image Y (px)", "Plate", "Well", "Frame", "Minutes", "Condition", "Biological replicate", "Technical replicate"), '\t');
                 if (live != null) {
                     var group = live.image.imageGroup();
                     if (settings.imageGroups().isEmpty() || settings.imageGroups().contains(groupLabel(group)))
@@ -276,16 +303,41 @@ final class InteractiveCharts {
         if(metadata.containsKey("HCS replicate")) plate+=" · "+metadata.get("HCS replicate");
         var objects = objects(image, settings.annotations()).stream()
                 .filter(object -> settings.classes().isEmpty() || settings.classes().contains(classification(object))).toList();
+        Replicate rep=settings.design()==null ? new Replicate(imageName,"","","") :
+                settings.design().resolve(entry,imageName,imageGroup);
+        if (settings.design()!=null && (rep.condition()==null || rep.condition().isBlank() ||
+                rep.biological()==null || rep.biological().isBlank()))
+            throw new IllegalArgumentException("SuperPlot needs a condition and a biological replicate for "+imageName+
+                    ". Set project metadata or choose Edit design in the plot settings.");
+        String technical=rep.technical()==null || rep.technical().isBlank() ? "Image #"+index : rep.technical();
         var times=timeline(image);
-        if (settings.plot()==Plot.TIME) {
+        if (settings.plot()==Plot.TIME || settings.plot()==Plot.AUTOCORRELATION) {
+            // Measure Frames may have a user-supplied clock, including irregular times.
+            var observed=new java.util.TreeMap<Integer,Double>();
+            for(var object:objects) {
+                if(!"Frame measurements".equals(classification(object)) || object.getROI()==null)continue;
+                var m=object.getMeasurementList();
+                double v=m.containsKey("Time (min)") ? m.get("Time (min)") :
+                        m.containsKey("Time (s)") ? m.get("Time (s)")/60.0 :
+                        m.containsKey("Time (h)") ? m.get("Time (h)")*60.0 : Double.NaN;
+                if(Double.isFinite(v)){
+                    int frame=object.getROI().getT();
+                    var old=observed.putIfAbsent(frame,v);
+                    if(old!=null && Double.compare(old,v)!=0)
+                        throw new IllegalArgumentException("Select one frame series with a consistent time axis.");
+                }
+            }
+            if(observed.size()==image.getServer().nTimepoints() && observed.firstKey()==0 &&
+                    observed.lastKey()==observed.size()-1)
+                times=List.copyOf(observed.values());
             // Frame rows keep empty frames in counts. Missing intensities remain gaps.
             for(int t=0;t<image.getServer().nTimepoints();t++)
                 DelimitedText.writeRow(writer,List.of(Integer.toString(index),imageName,imageGroup,"","","","","","",plate,well,
-                        Integer.toString(t+1),times.isEmpty()?"":times.get(t).toString()),'\t');
+                        Integer.toString(t+1),times.isEmpty()?"":times.get(t).toString(),"","",""),'\t');
         }
         if (objects.isEmpty()) {
             if(settings.plot()!=Plot.TIME && !settings.needsX() && settings.group()!=Group.CLASS && settings.group()!=Group.GROUP_CLASS)
-                DelimitedText.writeRow(writer,List.of(Integer.toString(index),imageName,imageGroup,"","","","","","",plate,well,"",""),'\t');
+                DelimitedText.writeRow(writer,List.of(Integer.toString(index),imageName,imageGroup,"","","","","","",plate,well,"","",rep.condition(),rep.biological(),technical),'\t');
             return;
         }
         var spatial = settings.plot() == Plot.SPATIAL;
@@ -320,6 +372,7 @@ final class InteractiveCharts {
             row.add(well);
             row.add(Integer.toString(frame+1));
             row.add(frame>=0 && frame<times.size()?times.get(frame).toString():"");
+            row.add(rep.condition());row.add(rep.biological());row.add(technical);
             DelimitedText.writeRow(writer, row, '\t');
         }
         if (!mapped.isEmpty()) {

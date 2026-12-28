@@ -1,5 +1,14 @@
 # QuPath CI Analysis
 
+## Plate Analysis, Track Analysis and SuperPlots
+
+CI Analysis 0.5.16 adds two dedicated reports under Extensions → CI Analysis. Use CI Workflow 0.1.47 or newer for the corresponding workflow steps. Python with NumPy, pandas and Matplotlib is required. Each report has an interactive results window and a standard analysis.zip archive.
+
+- **Plate Analysis** reads saved object measurements with well metadata. In a workflow, use a Measurements connection, for example from Extra Measurements. Select the population, response and reference wells for each plate. Check field counts, object counts and area flags before interpreting well scores. Z prime needs two distinct control populations and enough replicate wells.
+- **Track Analysis** opens CI Trackastra Results. Optionally add matching CI Confluence Results to compare cell counts with coverage. For shape or signal plots connect Measurements from the tracked population. Verify frame intervals, distance units and quality flags before comparing speeds.
+- **SuperPlot · replicates** in Interactive Analysis accepts metadata keys or per-image overrides through Edit design. Map condition and biological replicate explicitly. Repeated fields of a well share one technical replicate ID. The fallback is the well, then the image. Fields contribute equally within each technical replicate. Technical replicates contribute equally to their biological replicate, and each biological replicate contributes once to the condition. The summary uses biological n and sample SD. Treat a single replicate as descriptive. The dots may be subsampled for display. The summaries use all included observations.
+- **Time autocorrelation** uses a varying measurement on at least three evenly spaced frames. Select Frame measurements annotations for the output of Measure Frames. Compare the lag table with the time series before interpreting a periodic signal.
+
 Use field-sized XY tiles for small OME-Zarr exports and separate full-resolution instance labels. CI Workflow 0.1.19 finalizes channel and Z grouping. [Storage guide](https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/workflow.html#compact-storage)
 
 [QuPath CI catalog and documentation](https://cellular-imaging-amsterdam-umc.github.io/qupath-ci-catalog/)

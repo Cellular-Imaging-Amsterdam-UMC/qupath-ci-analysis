@@ -58,6 +58,10 @@ final class InteractiveAnalysisWindow {
     private final Spinner<Integer> z = new Spinner<>(1, Integer.MAX_VALUE, 1);
     private final Spinner<Integer> t = new Spinner<>(1, Integer.MAX_VALUE, 1);
     private final TextField title = new TextField();
+    private final ComboBox<String> conditionKey = metadataChoice("Image group");
+    private final ComboBox<String> biologicalKey = metadataChoice("Biological replicate");
+    private final ComboBox<String> technicalKey = metadataChoice("Technical replicate");
+    private java.util.Map<String, InteractiveCharts.Replicate> designRows=java.util.Map.of();
     private final CheckBox allClasses = new CheckBox("All classes");
     private final ListView<String> classes = new ListView<>();
     private final CheckBox allGroups = new CheckBox("All image groups");
@@ -146,6 +150,13 @@ final class InteractiveAnalysisWindow {
         group.setId("interactive-group-by");
         var grouping = field("Group by", group);
         var observations=field("Observations",unit);
+        var designButton=CiUi.button("Edit design…");
+        designButton.setId("interactive-design");
+        designButton.setOnAction(e -> editDesign());
+        var designBox=new VBox(7,field("Condition metadata",conditionKey),
+                field("Biological replicate metadata",biologicalKey),
+                field("Technical replicate metadata",technicalKey),designButton);
+        conditionKey.setId("condition-key");biologicalKey.setId("biological-key");technicalKey.setId("technical-key");
         var scale=field("Y axis",axis);
         var hint=new Label();
         hint.setWrapText(true);
@@ -192,7 +203,7 @@ final class InteractiveAnalysisWindow {
         var planes = new HBox(10, field("Z slice", z), field("Timepoint", t));
         var sources = workflow ? new VBox(7, source) : new VBox(7, source, new HBox(7, choose, current));
         var form = new VBox(11, sources, list, field("Objects", objects), field("Plot type", chart),
-                observations, statistic, xField, yField, rule, scale, hint, grouping, classField, groupField, binField, planes, mapOptions, field("Title (optional)", title));
+                observations, statistic, xField, yField, rule, scale, hint, designBox, grouping, classField, groupField, binField, planes, mapOptions, field("Title (optional)", title));
         form.setPadding(new Insets(13));
         var scroll = new ScrollPane(form);
         scroll.setFitToWidth(true);
@@ -203,6 +214,8 @@ final class InteractiveAnalysisWindow {
             var plot = chart.getValue();
             ((Label)xField.getChildren().getFirst()).setText(plot.needsY() ? "X measurement" : "Measurement");
             visible(observations,plot.distribution());
+            visible(designBox,plot==InteractiveCharts.Plot.SUPERPLOT);
+            ((Label)statistic.getChildren().getFirst()).setText(plot==InteractiveCharts.Plot.TIME?"Time series statistic":"Bar height");
             var u=unit.getValue();
             boolean share=plot.positivity() || plot.distribution() && u==InteractiveCharts.Unit.IMAGE_POSITIVE;
             visible(rule,share);
@@ -215,7 +228,9 @@ final class InteractiveAnalysisWindow {
                 axis.getItems().setAll(choices);
                 axis.setValue(choices.getFirst());
             }
-            hint.setText(plot.distribution() && u==InteractiveCharts.Unit.OBJECT
+            hint.setText(plot==InteractiveCharts.Plot.SUPERPLOT
+                    ?"Dots show objects or fields. Diamonds are technical replicates. Large circles are independent replicates. Each level has equal weight. Missing technical IDs use HCS well or image."
+                    :plot.distribution() && u==InteractiveCharts.Unit.OBJECT
                     ?"For 0/1 data choose Per image · share meeting threshold. A box can collapse when the quartiles coincide."
                     :plot.distribution()?"Each dot represents one image. Images have equal weight."
                     :plot==InteractiveCharts.Plot.POSITIVE?"Bars pool measured objects. Each dot represents one image."
@@ -223,12 +238,17 @@ final class InteractiveAnalysisWindow {
                     :plot==InteractiveCharts.Plot.BAR && summary.getValue()==InteractiveCharts.Summary.COUNT?"Shares use the total object count across groups."
                     :"Percentage and fraction require values from 0 to 1. Log requires positive values.");
             visible(hint,plot.hasAxis());
-            visible(grouping, plot!=InteractiveCharts.Plot.PLATE_POSITIVE);
+            visible(grouping, plot!=InteractiveCharts.Plot.PLATE_POSITIVE && plot!=InteractiveCharts.Plot.AUTOCORRELATION && plot!=InteractiveCharts.Plot.SUPERPLOT);
             visible(xField, InteractiveCharts.Settings.needsX(plot, summary.getValue(),u));
             visible(yField, plot.needsY());
             visible(mapOptions, plot == InteractiveCharts.Plot.SPATIAL);
             visible(statistic, plot == InteractiveCharts.Plot.BAR || plot == InteractiveCharts.Plot.TIME);
             visible(binField, plot.usesBins());
+            ((Label)binField.getChildren().getFirst()).setText(plot==InteractiveCharts.Plot.AUTOCORRELATION?"Maximum lag (frames)":"Bins");
+            if(plot==InteractiveCharts.Plot.AUTOCORRELATION){
+                hint.setText("Uses the frame mean per image and requires a complete, equally spaced series.");
+                visible(hint,true);
+            }
             visible(planes, plot == InteractiveCharts.Plot.SPATIAL);
         };
         unit.valueProperty().addListener((o,b,v)->update.run());
@@ -308,6 +328,9 @@ final class InteractiveAnalysisWindow {
             chart.setValue(saved.plot());
             group.setValue(saved.group());
             summary.setValue(saved.summary());
+            var d=saved.design()==null?InteractiveCharts.Design.defaults():saved.design();
+            conditionKey.setValue(d.conditionKey());biologicalKey.setValue(d.biologicalKey());technicalKey.setValue(d.technicalKey());
+            designRows=d.rows();
             unit.setValue(saved.unit());
             axis.setValue(saved.axis());
             threshold.setText(saved.threshold().toString());
@@ -364,6 +387,12 @@ final class InteractiveAnalysisWindow {
     private void refreshSource() {
         if (!workflow && gui.getProject() != selectedProject) selected = List.of();
         var entries = imageEntries();
+        var keys=new java.util.TreeSet<>(List.of("Image group","Biological replicate","Technical replicate","HCS well","HCS plate","HCS replicate"));
+        entries.forEach(e->keys.addAll(e.getMetadata().keySet()));
+        for(var box:List.of(conditionKey,biologicalKey,technicalKey)){
+            var val=box.getEditor().getText(); if(val==null || val.isBlank())val=box.getValue();
+            box.getItems().setAll(keys);box.setValue(val);
+        }
         var example = workflow ? workflowImage : entries.isEmpty() ? gui.getImageData() : null;
         var project = gui.getProject();
         var availableGroups = entries.isEmpty()
@@ -467,7 +496,91 @@ final class InteractiveAnalysisWindow {
                 x.getEditor().getText(), y.getEditor().getText(), group.getValue(), summary.getValue(),
                 bins.getValue(), title.getText(), z.getValue(), t.getValue(), picked, lut.getValue(),
                 spatial ? displayValue(displayMin) : null, spatial ? displayValue(displayMax) : null,
-                excludeOutside.isSelected(), opacity.getValue() / 100, groups,unit.getValue(),axis.getValue(),comparison.getValue(),cutoff);
+                excludeOutside.isSelected(), opacity.getValue() / 100, groups,unit.getValue(),axis.getValue(),comparison.getValue(),cutoff,chart.getValue()==InteractiveCharts.Plot.SUPERPLOT?design():null);
+    }
+
+    private static ComboBox<String> metadataChoice(String value){
+        var box=new ComboBox<String>();
+        box.setEditable(true);box.setMaxWidth(Double.MAX_VALUE);box.setValue(value);
+        box.setPromptText(value);return box;
+    }
+    private InteractiveCharts.Design design(){
+        return new InteractiveCharts.Design(conditionKey.getEditor().getText(),biologicalKey.getEditor().getText(),
+                technicalKey.getEditor().getText(),designRows);
+    }
+    private void editDesign(){
+        try{
+            var entries=imageEntries();
+            if(entries.isEmpty())throw new IllegalArgumentException("Choose project images first or run the workflow to collect field metadata.");
+            var design=design();
+            var dlg=CiUi.<ButtonType>dialog();
+            dlg.initOwner(stage);dlg.setTitle("SuperPlot · Experiment design");
+            var pane=dlg.getDialogPane();
+            var header=new Label("Experiment design", CIAnalysisExtension.Icon.view(24));
+            header.getStyleClass().add("analysis-section-title");
+            var head=new HBox(10,header,CiGuide.help("interactive-analysis"));
+            head.setPadding(new Insets(10));head.setAlignment(Pos.CENTER_LEFT);pane.setHeader(head);
+            pane.getButtonTypes().addAll(ButtonType.CANCEL,ButtonType.OK);
+            var grid=new javafx.scene.layout.GridPane();grid.setVgap(6);grid.setHgap(9);grid.setPadding(new Insets(8));
+            var nameColumn=new javafx.scene.layout.ColumnConstraints();
+            nameColumn.setHgrow(Priority.ALWAYS);grid.getColumnConstraints().add(nameColumn);
+            for(int i=0;i<3;i++){
+                var column=new javafx.scene.layout.ColumnConstraints(110,150,260);
+                column.setHgrow(Priority.ALWAYS);grid.getColumnConstraints().add(column);
+            }
+            grid.addRow(0,new Label("Project image"),new Label("Condition"),new Label("Biological ID"),new Label("Technical ID"));
+            var rows=new java.util.LinkedHashMap<String,List<TextField>>();
+            if(entries.size()>500)throw new IllegalArgumentException("Choose metadata columns for more than 500 images.");
+            int i=0;
+            for(var entry:entries){
+                var row=design.resolve(entry,entry.getImageName(),AnalysisInput.imageGroup(entry));
+                var label=new Label(row.name());label.setMaxWidth(265);label.setTooltip(new Tooltip(row.name()));
+                var controls=List.of(new TextField(row.condition()),new TextField(row.biological()),new TextField(row.technical()));
+                rows.put(entry.getID(),controls);
+                controls.forEach(input->input.setPrefColumnCount(12));
+                grid.addRow(++i,label,controls.get(0),controls.get(1),controls.get(2));
+            }
+            var help=new Label("Use one biological ID per independent sample. Reuse its technical ID for multiple fields of one well. Changes are saved with this plot only.");
+            help.setWrapText(true);help.setMaxWidth(720);
+            var reset=CiUi.button("Use metadata");
+            reset.setOnAction(e->{
+                var clean=new InteractiveCharts.Design(design.conditionKey(),design.biologicalKey(),design.technicalKey(),null);
+                entries.forEach(entry->{
+                    var val=clean.resolve(entry,entry.getImageName(),AnalysisInput.imageGroup(entry));var row=rows.get(entry.getID());
+                    row.get(0).setText(val.condition());row.get(1).setText(val.biological());row.get(2).setText(val.technical());
+                });
+            });
+            var scroller=new ScrollPane(grid);scroller.setFitToWidth(true);scroller.setPrefViewportHeight(Math.min(415,50+34*entries.size()));
+            scroller.setPrefViewportWidth(Math.min(770,Screen.getPrimary().getVisualBounds().getWidth()*.75));
+            var warn=new Label();warn.setWrapText(true);
+            pane.setContent(new VBox(10,help,reset,scroller,warn));
+            var ok=(Button)pane.lookupButton(ButtonType.OK);ok.setText("Apply");ok.setGraphic(CiUi.iconFor("Save"));ok.setAccessibleText("Apply");ok.setStyle("-fx-base: #176d64;");
+            ok.addEventFilter(javafx.event.ActionEvent.ACTION,e->{
+                for(var row:rows.values())if(row.get(0).getText().isBlank()||row.get(1).getText().isBlank()){
+                    e.consume();warn.setText("Fill the condition and biological replicate ID for each image.");return;
+                }
+            });
+            dlg.setOnShown(e->((Stage)pane.getScene().getWindow()).getIcons().setAll(stage.getIcons()));
+            dlg.setResizable(true);
+            if(dlg.showAndWait().orElse(ButtonType.CANCEL)==ButtonType.OK){
+                var overrides=new java.util.LinkedHashMap<String,InteractiveCharts.Replicate>();
+                var clean=new InteractiveCharts.Design(design.conditionKey(),design.biologicalKey(),design.technicalKey(),null);
+                for(var entry:entries){
+                    var row=rows.get(entry.getID());
+                    var rep=new InteractiveCharts.Replicate(entry.getImageName(),row.get(0).getText().strip(),row.get(1).getText().strip(),row.get(2).getText().strip());
+                    if(!rep.equals(clean.resolve(entry,entry.getImageName(),AnalysisInput.imageGroup(entry)))) overrides.put(entry.getID(),rep);
+                }
+                designRows=java.util.Map.copyOf(overrides);
+                var index=plots.getSelectionModel().getSelectedIndex();
+                if(index>=0 && plots.getItems().get(index).plot()==InteractiveCharts.Plot.SUPERPLOT){
+                    var old=plots.getItems().get(index);
+                    var spec=InteractiveCharts.JSON.toJsonTree(old).getAsJsonObject();
+                    spec.add("design",InteractiveCharts.JSON.toJsonTree(design()));
+                    plots.getItems().set(index,InteractiveCharts.JSON.fromJson(spec,InteractiveCharts.Settings.class));
+                    plots.getSelectionModel().select(index);
+                }
+            }
+        }catch(IllegalArgumentException ex){status.setText(ex.getMessage());}
     }
 
     private static Double displayValue(TextField field) {

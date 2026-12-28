@@ -160,7 +160,155 @@ def time_series(rows, config, output, stem):
     return [write_chart(fig,output,stem,title),write_table(output,stem,title+" · time series",["Group",key,"N",ylabel],table)]
 
 
+def superplot(rows, config, output, stem):
+    """Field summaries -> equal-weight technical replicates -> biological means."""
+    from collections import defaultdict
+    from matplotlib.lines import Line2D
+
+    unit = config.get("unit", "OBJECT")
+    axis = config.get("axis", "LINEAR")
+    groups = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+    for row in rows:
+        key = tuple((row.get(k) or "").strip() for k in ("Condition", "Biological replicate", "Technical replicate"))
+        if not all(key):
+            raise ValueError(f"{row.get('Image', 'Image')}: incomplete SuperPlot design. Set condition and replicate IDs.")
+        condition, bio, tech = key
+        groups[condition][bio][tech].append(row)
+    if len(groups) > 24:
+        raise ValueError("Select at most 24 conditions to keep SuperPlots readable.")
+    labels = sorted(groups)
+    bios = sorted({b for g in groups.values() for b in g})
+    palette = plt.get_cmap("tab20" if len(bios) > 10 else "tab10")
+    colors = {key: COLORS[i] if len(bios)<=len(COLORS) else palette(i % palette.N) for i, key in enumerate(bios)}
+    fig, ax = plt.subplots(figsize=(max(7.5, len(labels)*1.48+2), 5.7), layout="constrained")
+    rng = np.random.default_rng(42)
+    export, ticks = [], []
+    ylabel = {"IMAGE_COUNT": "Objects per image", "IMAGE_POSITIVE": criterion(config) if unit=="IMAGE_POSITIVE" else ""}.get(unit,config.get("x",""))
+    if axis=="PERCENT":
+        ylabel += " (%)"
+    elif axis=="FRACTION":
+        ylabel += " (fraction)"
+    show_raw = unit=="OBJECT"
+    for j, condition in enumerate(labels):
+        means=[]
+        for i,bio in enumerate(sorted(groups[condition])):
+            color=colors[bio]
+            x = j + (i-(len(groups[condition])-1)/2)*.64/max(1,len(groups[condition]))
+            width = .20/max(1,len(groups[condition]))
+            tech_means=[]
+            tech_groups=sorted(groups[condition][bio].items())
+            for ti,(tech, samples) in enumerate(tech_groups):
+                fields=[]
+                for rows_one in by_image(samples):
+                    objs = [p for p in rows_one if p["Object ID"]]
+                    if unit=="IMAGE_COUNT":
+                        score = float(len(objs))
+                    else:
+                        v=values(objs,"X")
+                        if not len(v):continue
+                        if unit=="IMAGE_POSITIVE":
+                            matched=matching(config,v)
+                            score=float(np.mean(matched))
+                        else:
+                            if axis in ("PERCENT","FRACTION") and ((v<0).any() or (v>1).any()):
+                                raise ValueError("Percent and fraction require values from 0 to 1.")
+                            score=float(np.mean(v))
+                    scale=100 if axis=="PERCENT" else 1
+                    score*=scale
+                    if axis=="LOG" and (score<=0 or (show_raw and (v<=0).any())):
+                        raise ValueError("A log-scale SuperPlot requires positive values.")
+                    points=(v*scale) if show_raw else np.array([score])
+                    if len(points)>1500:
+                        points=rng.choice(points,1500,replace=False)
+                    ax.scatter(x+rng.uniform(-width,width,len(points)), points, c=[color],
+                               s=8 if show_raw else 16, alpha=.19 if show_raw else .52, linewidths=0)
+                    fields.append(score)
+                    export.append([condition,bio,tech,rows_one[0]["Image"],len(objs),score,"","", "", "", "Field"])
+                if fields:
+                    m=float(np.mean(fields))
+                    tech_means.append(m)
+                    offsets=np.linspace(-width,width,len(tech_groups)+len(tech_groups)%2)
+                    offset=offsets[ti+int(len(tech_groups)%2==1 and ti>=len(tech_groups)//2)]
+                    ax.scatter(x+offset,m,s=46,marker="D",edgecolors=[color],facecolors="white",linewidth=1.5,zorder=3)
+                    export.append([condition,bio,tech,"","","",m,"","",len(fields),"Technical"])
+            if tech_means:
+                m=float(np.mean(tech_means))
+                means.append(m)
+                ax.scatter(x,m,c=[color],s=118,edgecolors="white",linewidth=1.3,zorder=4)
+                export.append([condition,bio,"","","","","",m,"",len(tech_means),"Biological"])
+        if not means:
+            raise ValueError("No measured objects in "+condition)
+        mean=float(np.mean(means))
+        ax.hlines(mean,j-.34,j+.34,color="#17332e",lw=1.7,zorder=2)
+        if len(means)>1:
+            sd=float(np.std(means,ddof=1))
+            if axis!="LOG" or mean>sd:ax.errorbar(j,mean,yerr=sd,color="#17332e",capsize=6,zorder=3)
+        ticks.append(f"{condition}\nn = {len(means)}")
+        export.append([condition,"","","","","","","",mean,len(means),"Condition"])
+    title=config.get("title") or "SuperPlot · "+ylabel
+    ax.set(ylabel=ylabel.replace("um^2","µm²").replace("µm^2","µm²"),xlim=(-.55,len(labels)-.45))
+    ax.set_title(title,loc="left",weight="bold",color="#143d3d",pad=14)
+    ax.set_xticks(range(len(labels)),ticks,rotation=25 if len(labels)>4 else 0)
+    if axis=="LOG":ax.set_yscale("log")
+    elif axis in ("PERCENT","FRACTION"):ax.set_ylim(bottom=min(0,ax.get_ylim()[0]))
+    ax.set_axisbelow(True)
+    ax.grid(axis="y",alpha=.22)
+    bio_label="Biological replicate"
+    legend=[Line2D([],[],marker="o",lw=0,color="#547879",ms=4,label=("Object¹" if show_raw else "Image")),
+            Line2D([],[],marker="D",lw=0,color="#547879",mfc="none",ms=6,label="Technical replicate"),
+            Line2D([],[],lw=2,color="#17332e",label="Mean ± SD (n ≥ 2)")]
+    if len(bios)<=12:
+        legend.extend(Line2D([],[],marker="o",lw=0,color=colors[b],ms=8,label=bio_label+" · "+b) for b in bios)
+    else:
+        legend.append(Line2D([],[],marker="o",lw=0,color="#547879",ms=8,label=bio_label))
+    ax.legend(handles=legend,loc="upper center",bbox_to_anchor=(.5,-.17 if len(labels)<=4 else -.29),ncol=3,fontsize=8,frameon=False)
+    if show_raw:fig.supxlabel("¹ Up to 1,500 dots per field. Means use all measured objects.",fontsize=8)
+    return [write_chart(fig,output,stem,title),
+            write_table(output,stem,title+" · replicate summaries",["Condition","Biological replicate","Technical replicate",
+                "Image","Objects","Field value","Technical mean","Biological mean","Condition mean","N contributing units","Level"],export)]
+
+
+def autocorrelation(rows, config, output, stem):
+    """Lag correlation of the frame means, normalized by zero-lag power."""
+    title = config.get("title") or config["x"]+" · autocorrelation"
+    images = list(by_image(rows))
+    if len(images)>24:
+        raise ValueError("Select at most 24 images for autocorrelation.")
+    table=[]
+    fig,ax=plt.subplots(figsize=(8,5), layout="constrained")
+    physical=all(row["Minutes"] for row in rows if not row["Object ID"])
+    for series in images:
+        frames = [p for p in series if not p["Object ID"]]
+        samples = {}
+        for p in series:
+            if p["Object ID"]:
+                samples.setdefault(p["Frame"],[]).append(float(p["X"]))
+        if len(frames)<3 or any(f["Frame"] not in samples for f in frames):
+            raise ValueError("Autocorrelation requires measurements at every time point and at least three frames.")
+        delta = np.diff([float(p["Minutes"])*60 if physical else int(p["Frame"]) for p in frames])
+        if delta[0]<=0 or not np.allclose(delta,delta[0],rtol=1e-5,atol=1e-6):
+            raise ValueError("Autocorrelation requires equally spaced frames.")
+        y = np.array([np.mean(samples[f["Frame"]]) for f in frames])
+        y-=y.mean()
+        norm = np.dot(y,y)
+        if norm<=0:raise ValueError("Autocorrelation is undefined for a constant signal.")
+        lags=np.arange(min(len(y),config.get("bins",40)+1))
+        corr=[np.dot(y[:len(y)-lag],y[lag:])/norm for lag in lags]
+        t=lags*delta[0]
+        label=frames[0]["Image"]
+        table.extend([label,lag,v,len(y)-i] for i,(lag,v) in enumerate(zip(t,corr)))
+        ax.plot(t,corr,lw=2,label=label)
+    xlabel="Lag (s)" if physical else "Lag (frames)"
+    ax.set(title=title,xlabel=xlabel,ylabel="Autocorrelation")
+    ax.grid(alpha=.22)
+    if len(images)>1:ax.legend(fontsize=8)
+    return [write_chart(fig,output,stem,title),write_table(output,stem,title+" · lag values",
+                                                          ["Image",xlabel,"ACF","Pairs"],table)]
+
+
 def regular(rows, config, output, stem):
+    if config["plot"]=="AUTOCORRELATION":return autocorrelation(rows,config,output,stem)
+    if config["plot"]=="SUPERPLOT":return superplot(rows,config,output,stem)
     if config["plot"]=="TIME": return time_series(rows,config,output,stem)
     kind = config["plot"]
     title = config["title"] or TITLES[kind]
