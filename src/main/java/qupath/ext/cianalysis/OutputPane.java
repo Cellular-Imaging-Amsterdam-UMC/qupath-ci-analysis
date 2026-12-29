@@ -48,7 +48,7 @@ final class OutputPane extends VBox {
     private final QuPathGUI qupath;
     private final Executor files;
     private final Consumer<String> status;
-    private final Label context = new Label("Run a script to see its results.");
+    private final Label context = new Label("Results will appear here.");
     private final TextArea text = new TextArea();
     private final Button saveText = CiUi.button("Save…");
     private final Button copyText = CiUi.button("Copy");
@@ -62,6 +62,10 @@ final class OutputPane extends VBox {
     private AnalysisResults results;
 
     OutputPane(Stage stage, QuPathGUI qupath, Executor files, Consumer<String> status) {
+        this(stage, qupath, files, status, false);
+    }
+
+    OutputPane(Stage stage, QuPathGUI qupath, Executor files, Consumer<String> status, boolean resultsWindow) {
         super(9);
         this.stage = stage;
         this.qupath = qupath;
@@ -69,8 +73,9 @@ final class OutputPane extends VBox {
         this.status = status;
         setMinWidth(335);
         getStyleClass().add("analysis-pane");
-        var heading = new Label("Results");
-        heading.getStyleClass().add("analysis-section-title");
+        // The dedicated window already names the step and its results in the header.
+        var heading = resultsWindow ? context : new Label("Results");
+        if (!resultsWindow) heading.getStyleClass().add("analysis-section-title");
         archive.setId("analysis-save-run");
         archive.setDisable(true);
         archive.setOnAction(event -> saveRun());
@@ -103,7 +108,8 @@ final class OutputPane extends VBox {
         tabs.setId("analysis-output-tabs");
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         VBox.setVgrow(tabs, Priority.ALWAYS);
-        getChildren().addAll(header, context, tabs);
+        if (resultsWindow) getChildren().addAll(header, tabs);
+        else getChildren().addAll(header, context, tabs);
     }
 
     void begin(String label) {
@@ -211,7 +217,7 @@ final class OutputPane extends VBox {
         scroll.setFitToWidth(true);
         scroll.setPrefViewportHeight(Math.clamp(selected.size() * 27, 28, 230));
         dialog.getDialogPane().setContent(new VBox(9,
-                new Label("The ZIP includes the exact script, input settings, and runtime version."),
+                new Label("The ZIP includes the run settings and runtime information."),
                 includeText, scroll, measurements));
         var next = new ButtonType("Choose Location…", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().addAll(next, ButtonType.CANCEL);

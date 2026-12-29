@@ -57,3 +57,9 @@ CI Analysis 0.5.16 adds two dedicated reports under Extensions → CI Analysis. 
 - **Time autocorrelation** uses a varying measurement on at least three evenly spaced frames. Select Frame measurements annotations for the output of Measure Frames. Compare the lag table with the time series before interpreting a periodic signal.
 
 Use plots[].plot SUPERPLOT with design.conditionKey, design.biologicalKey and design.technicalKey. Example keys are Image group, Biological replicate and Technical replicate. Choose IMAGE_COUNT for counts, OBJECT for individual measurements or IMAGE_MEAN for field means. Use AUTOCORRELATION with a measurement x for lag analysis. Never create independent replicate IDs from field numbers or make an inference from the number of cells alone. Preserve the existing script when a user only asks for a report.
+
+### Results in a workflow
+
+Open **Results** on the step whose output you want to inspect. Interactive Analysis, CI Trackastra and Compare Segmentations identify the source in both the title bar and heading. Only a scripted CI Analysis run opens **Script Results**. Plate Analysis and Track Analysis keep their own report viewers.
+
+For object counts over time, connect the detector, filter or tracker **Measurements** output to Interactive Analysis and select **Time series → Object count**. For pixel intensities or thresholded areas and volumes over time, use **Measure Frames** directly on **Images**. It works even without detected objects or tracks.

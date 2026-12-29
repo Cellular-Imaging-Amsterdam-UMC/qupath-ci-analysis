@@ -17,7 +17,7 @@ import java.util.concurrent.CancellationException;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 
-/** Saves the declared script results supplied by CI Workflow's Results connections. */
+/** Saves the declared results supplied by CI Workflow's Results connections. */
 public final class SaveResults {
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
 

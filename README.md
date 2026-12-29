@@ -83,6 +83,12 @@ integer labels to QuPath objects. Measurement tables are separate CSVs.
 The export also includes workflow-run.json with the run outcome, input images
 and status of every step.
 
+### Results in a workflow
+
+Open **Results** on the step whose output you want to inspect. Interactive Analysis, CI Trackastra and Compare Segmentations identify the source in both the title bar and heading. Only a scripted CI Analysis run opens **Script Results**. Plate Analysis and Track Analysis keep their own report viewers.
+
+For object counts over time, connect the detector, filter or tracker **Measurements** output to Interactive Analysis and select **Time series → Object count**. For pixel intensities or thresholded areas and volumes over time, use **Measure Frames** directly on **Images**. It works even without detected objects or tracks.
+
 ## Save script results from a workflow
 
 Connect the Results output on CI Analysis to **Save Results** in CI Workflow.

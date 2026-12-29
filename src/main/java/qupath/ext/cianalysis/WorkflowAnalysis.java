@@ -177,7 +177,12 @@ public final class WorkflowAnalysis {
     public static boolean resultsAvailable(Path archive) { return ArchivedResults.available(archive); }
 
     public static void showResults(QuPathGUI gui, javafx.stage.Window owner, Path archive) {
-        ScriptResultsDialog.show(gui, owner, archive);
+        WorkflowResultsDialog.show(gui, owner, archive, null);
+    }
+
+    /** The step name is available before the background archive read completes. */
+    public static void showResults(QuPathGUI gui, javafx.stage.Window owner, Path archive, String stepName) {
+        WorkflowResultsDialog.show(gui, owner, archive, stepName);
     }
 
     private WorkflowAnalysis() {}
