@@ -197,7 +197,12 @@ final class ScriptJob {
             checkCancelled();
             groovyThread = Thread.currentThread();
         }
+        // The script engine uses the calling thread's context loader as its parent.
+        // Workflow and MCP workers can inherit the application loader without extensions.
+        var thread = Thread.currentThread();
+        var previousLoader = thread.getContextClassLoader();
         try {
+            thread.setContextClassLoader(GroovyResults.class.getClassLoader());
             GroovyLanguage.getInstance().execute(ScriptParameters.builder()
                     .setFile(script.toFile()).setScript(source).setArgs(new String[]{request.toString()})
                     .setProject(input.project).setImageData(input.image == null ? null : input.image.data())
@@ -212,6 +217,7 @@ final class ScriptJob {
             synchronized (this) {
                 groovyThread = null;
             }
+            thread.setContextClassLoader(previousLoader);
         }
     }
 

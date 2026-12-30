@@ -1059,9 +1059,34 @@ println 'Native QuPath context'
         assert groovyResult.items[1].svg_available
 
         def groovyWorkflowOutput = Files.createDirectory(work.resolve('Workflow Groovy results'))
-        workflowAnalysis.run(gui, project, project.imageList.take(2), groovyConfig, groovyWorkflowOutput,
-                { false } as java.util.function.BooleanSupplier,
-                { percent, detail -> } as java.util.function.BiConsumer)
+        // Warm engine, fresh workflow worker: the application loader cannot see CI Analysis.
+        def worker = new FutureTask({
+            def thread = Thread.currentThread()
+            def appLoader = QuPathGUI.class.classLoader
+            thread.contextClassLoader = appLoader
+            assert appLoader != loader
+            def execute = { config, folder ->
+                try {
+                    workflowAnalysis.run(gui, project, project.imageList.take(2), config, folder,
+                            { false } as java.util.function.BooleanSupplier,
+                            { percent, detail -> } as java.util.function.BiConsumer)
+                } finally {
+                    assert thread.contextClassLoader.is(appLoader)
+                }
+            }
+            execute(groovyConfig, groovyWorkflowOutput)
+            def failing = groovyConfig.deepCopy()
+            failing.addProperty('script', "import qupath.ext.cianalysis.GroovyResults\nthrow new IllegalArgumentException('expected failure')")
+            try {
+                execute(failing, Files.createDirectory(work.resolve('Workflow Groovy error')))
+                assert false: 'Expected failure from the script'
+            } catch (Exception error) {
+                assert error.message.contains('expected failure'): error.message
+            }
+        } as Callable)
+        Thread.ofVirtual().name('ci-workflow-test').start(worker)
+        worker.get(60, TimeUnit.SECONDS)
+        println 'PASS: GroovyResults visible on a workflow worker, previous loader restored on success and failure.'
         def groovyArchive = groovyWorkflowOutput.resolve('analysis.zip')
         new java.util.zip.ZipFile(groovyArchive.toFile()).withCloseable { archive ->
             assert archive.getEntry('script.groovy') != null

@@ -91,6 +91,12 @@ For object counts over time, connect the detector, filter or tracker **Measureme
 
 ## Save script results from a workflow
 
+With CI Analysis 0.5.18 or later, Groovy scripts can import
+`qupath.ext.cianalysis.GroovyResults` in the analysis editor and on workflow
+workers, including runs started through local MCP. The helper is included
+in the extension. Start from a bundled Groovy example and pass `args[0]`
+to the helper to read the current request.
+
 Connect the Results output on CI Analysis to **Save Results** in CI Workflow.
 The step saves complete standard output and error output, CSV tables,
 plots (with original SVGs where available), and images in per-analysis folders.
