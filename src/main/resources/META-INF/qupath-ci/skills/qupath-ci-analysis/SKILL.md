@@ -5,6 +5,8 @@ description: Analyze QuPath object measurements with Python, R, or QuPath Groovy
 
 # Analysis
 
+CI Analysis 0.5.20 with CI Workflow 0.1.64 can run the current CI Analysis script on the measurement tables archived by the last compatible full run. Use **Run analysis only** in the workflow editor after editing the script. Keep the same source selection, groups, upstream steps and table choices. Connected Results inputs come from their supplying steps. A new archive and connected Save Results outputs are written in a separate run. A script can still read external files or change data. Review the current code before running it. Groovy scripts that need a live viewer or image should use a full run.
+
 In a CI Analysis workflow step, print a line such as `print("CI_PROGRESS 35 Measuring regions", flush=True)` in Python. Use whole percentages from 0 to 100 in ascending order, followed by a short phase or item count. The editor reserves part of the step for collecting inputs, reading output and saving the archive. Scripts without markers still show these phases. Keep sensitive information out of progress messages and exception text. Use CI Workflow 0.1.62 or newer for the elapsed timer and inline error details.
 
 Call `get_context` for the active sources and exact column names. Use `read_script` to obtain the current revision before editing an existing script. Use `write_script`, `request_run`, `get_status` and `get_results` to save and inspect the run. Read individual output items with `read_result`.

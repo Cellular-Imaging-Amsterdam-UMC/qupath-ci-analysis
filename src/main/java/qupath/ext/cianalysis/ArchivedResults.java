@@ -92,6 +92,41 @@ final class ArchivedResults {
         }
     }
 
+    /** Validate just the saved request and inputs. Never unpack old plots or execute the archived script. */
+    static JsonObject measurementRequest(Path archive, Path target, ScriptJob job, boolean replaceResults)
+            throws IOException, InterruptedException {
+        if (!Files.isRegularFile(archive, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("The saved measurements are missing. Run the workflow again.");
+        try (var zip = new ZipFile(archive.toFile(), StandardCharsets.UTF_8)) {
+            var info = manifest(zip);
+            if (!info.has("measurement_snapshots") || !info.get("measurement_snapshots").getAsBoolean()
+                    || info.get("exit_code").getAsInt() != 0)
+                throw new IOException("The analysis archive has no successful measurement snapshot.");
+            var request = JsonParser.parseString(requiredText(zip, "request.json")).getAsJsonObject();
+            var sources = request.getAsJsonObject("sources");
+            if (request.get("version").getAsInt()!=1 || sources==null || sources.isEmpty())
+                throw new IOException("The archived request has no measurement tables.");
+            if (request.has("movies") && !replaceResults)
+                throw new IOException("Connected movie inputs must be supplied again.");
+            if (replaceResults) {
+                sources.keySet().removeIf(k -> !k.equals("annotations") && !k.equals("detections"));
+                request.remove("movies");
+            }
+            if (target != null) Files.createDirectories(target.resolve("input"));
+            for (var entry : sources.entrySet()) {
+                if (job != null) job.checkCancelled();
+                var name = required(entry.getValue().getAsJsonObject(), "path");
+                if (!name.matches("input/[\\p{L}\\p{N}_.-]+\\.(csv|tsv)") || zip.getEntry(name)==null
+                        || zip.getEntry(name).isDirectory())
+                    throw new IOException("Missing or invalid archived table for " + entry.getKey());
+                if (target != null) extract(zip, target, name, "input/");
+            }
+            return request;
+        } catch (RuntimeException ex) {
+            throw new IOException("Invalid archived measurement request.", ex);
+        }
+    }
+
     static boolean saveScriptText(Path archive, Path target) throws IOException {
         try (var zip = new ZipFile(archive.toFile(), StandardCharsets.UTF_8)) {
             var entry = zip.getEntry("script-text.txt");

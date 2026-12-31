@@ -32,6 +32,31 @@ public final class WorkflowAnalysis {
     public static List<ProjectImageEntry<BufferedImage>> runWithResults(QuPathGUI gui, Project<BufferedImage> project,
              List<ProjectImageEntry<BufferedImage>> entries, Map<String, Path> archives, JsonObject settings, Path directory,
              BooleanSupplier cancelled, BiConsumer<Double, String> progress) throws Exception {
+        return execute(gui,project,entries,archives,settings,directory,cancelled,progress,null);
+    }
+
+    public static boolean canReplay(Path archive, boolean connectedResults) {
+        try {
+            ArchivedResults.measurementRequest(archive,null,null,connectedResults);
+            return true;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (IOException ex) {
+            return false;
+        }
+    }
+
+    /** Reuse the archived measurement files and run only the script configured in the editor. */
+    public static void replay(Project<BufferedImage> project, Path archive, Map<String,Path> results,
+                              JsonObject settings, Path directory, BooleanSupplier cancelled,
+                              BiConsumer<Double,String> progress) throws Exception {
+        execute(null,project,List.of(),results,settings,directory,cancelled,progress,archive);
+    }
+
+    private static List<ProjectImageEntry<BufferedImage>> execute(QuPathGUI gui, Project<BufferedImage> project,
+             List<ProjectImageEntry<BufferedImage>> entries, Map<String,Path> archives, JsonObject settings,
+             Path directory, BooleanSupplier cancelled, BiConsumer<Double,String> progress, Path archive) throws Exception {
         var script = AnalysisResults.string(settings, "script", "");
         if (script.isBlank() || script.getBytes(StandardCharsets.UTF_8).length > 512 * 1024)
             throw new IllegalArgumentException("Configure a Python, R, or QuPath Groovy script of up to 512 KiB in CI Analysis.");
@@ -50,7 +75,20 @@ public final class WorkflowAnalysis {
             } catch (InterruptedException ignored) {}
         });
         try {
-            if (entries.size() == 1 && archives.isEmpty()) {
+            if (archive != null) {
+                var input = AnalysisInput.snapshot("Saved workflow measurements", project, (root, activeJob) -> {
+                    progress.accept(.03, "Reading saved measurement tables");
+                    var request = ArchivedResults.measurementRequest(archive,root,activeJob,!archives.isEmpty());
+                    var sources = request.getAsJsonObject("sources");
+                    var movies = new JsonObject();
+                    if (!archives.isEmpty()) copyResultTables(archives,root,activeJob,sources,movies);
+                    if (!movies.isEmpty()) request.add("movies",movies);
+                    if (sources.isEmpty() && movies.isEmpty()) throw new IOException("No saved inputs for this script.");
+                    progress.accept(.14, "Loaded " + sources.size() + " saved table(s)");
+                    return request;
+                });
+                save(job,interpreter,script,input,directory,progress,observer);
+            } else if (entries.size() == 1 && archives.isEmpty()) {
                 var entry = entries.getFirst();
                 var data = entry.readImageData();
                 try (var server = data.getServer()) {
