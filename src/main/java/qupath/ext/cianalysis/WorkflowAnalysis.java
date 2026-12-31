@@ -42,6 +42,7 @@ public final class WorkflowAnalysis {
                 .orElseThrow(() -> new IllegalArgumentException("Use a .py, .R, or .groovy filename in CI Analysis."));
         var interpreter = language.runtime(AnalysisWindow.workflowExecutable(language, settings));
         var job = new ScriptJob();
+        var observer = new WorkflowScriptProgress(filename,progress);
         var monitor = Thread.ofVirtual().start(() -> {
             try {
                 while (!cancelled.getAsBoolean()) Thread.sleep(100);
@@ -54,7 +55,7 @@ public final class WorkflowAnalysis {
                 var data = entry.readImageData();
                 try (var server = data.getServer()) {
                     save(job, interpreter, script, AnalysisInput.fromProjectEntry(project, entry, data,
-                            annotations, detections), directory, progress);
+                            annotations, detections), directory, progress, observer);
                 }
             } else {
                 var input = AnalysisInput.snapshot("Workflow tables", project, (root, activeJob) -> {
@@ -66,7 +67,7 @@ public final class WorkflowAnalysis {
                     if (sources.isEmpty() && movies.isEmpty()) throw new IOException("No object measurements or connected result tables are available.");
                     return request;
                 });
-                save(job, interpreter, script, input, directory, progress);
+                save(job, interpreter, script, input, directory, progress, observer);
             }
         } finally { monitor.interrupt(); }
         return entries;
@@ -107,14 +108,13 @@ public final class WorkflowAnalysis {
     }
 
     private static void save(ScriptJob job, ScriptLanguage.Runtime interpreter, String script, AnalysisInput input,
-                             Path directory, BiConsumer<Double, String> progress) throws Exception {
+                             Path directory, BiConsumer<Double, String> progress,
+                             WorkflowScriptProgress observer) throws Exception {
         progress.accept(0.0, "Collecting measurements");
         try (var files = RunFiles.create()) {
             var capturedText = files.path().resolve("script-text.txt");
-            try (var result = job.run(interpreter, script, input, capturedText)) {
-                if (result.exitCode() != 0)
-                    throw new IOException("CI Analysis could not finish: " + job.logText());
-                progress.accept(0.98, "Saving results");
+            try (var result = job.run(interpreter, script, input, capturedText, observer)) {
+                progress.accept(0.97, "Saving "+result.items().size()+" results to analysis.zip");
                 OutputPane.writeAtomically(directory.resolve("analysis.zip"), path ->
                         RunArchive.write(path, result, new RunArchive.Selection(result.items(), true, true),
                                 job.logText(), job.hasScriptOutput(), capturedText));
@@ -150,7 +150,7 @@ public final class WorkflowAnalysis {
                 if (e instanceof InterruptedException interrupted) throw interrupted;
                 throw new IOException("Could not read measurements for " + entry.getImageName(), e);
             }
-            progress.accept(0.75 * (i + 1) / entries.size(), "Measurements · " + (i + 1) + " / " + entries.size());
+            progress.accept(0.14 * (i + 1) / entries.size(), "Measurements · " + (i + 1) + " / " + entries.size()+" · "+entry.getImageName());
         }
         var output = Files.createDirectory(root.resolve("input"));
         var sources = new JsonObject();
@@ -170,7 +170,7 @@ public final class WorkflowAnalysis {
         request.addProperty("aggregate", true);
         request.addProperty("image_count", entries.size());
         request.add("sources", sources);
-        progress.accept(0.8, "Running the script once over the combined measurements");
+        progress.accept(0.145, "Combining measurements from "+entries.size()+" images");
         return request;
     }
 

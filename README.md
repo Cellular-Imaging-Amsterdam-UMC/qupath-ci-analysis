@@ -1,5 +1,9 @@
 # QuPath CI Analysis
 
+## Script progress in CI Analysis 0.5.19
+
+In a CI Analysis workflow step, print a line such as `print("CI_PROGRESS 35 Measuring regions", flush=True)` in Python. Use whole percentages from 0 to 100 in ascending order, followed by a short phase or item count. The editor reserves part of the step for collecting inputs, reading output and saving the archive. Scripts without markers still show these phases. Keep sensitive information out of progress messages and exception text. Use CI Workflow 0.1.62 or newer for the elapsed timer and inline error details.
+
 ## Plate Analysis, Track Analysis and SuperPlots
 
 CI Analysis 0.5.16 adds two dedicated reports under Extensions → CI Analysis. Use CI Workflow 0.1.47 or newer for the corresponding workflow steps. Python with NumPy, pandas and Matplotlib is required. Each report has an interactive results window and a standard analysis.zip archive.

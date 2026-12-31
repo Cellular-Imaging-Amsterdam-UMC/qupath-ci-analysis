@@ -37,6 +37,11 @@ final class ScriptJob {
     }
 
     AnalysisResults run(ScriptLanguage.Runtime runtime, String source, AnalysisInput input, Path capturedText) throws IOException, InterruptedException {
+        return run(runtime,source,input,capturedText,null);
+    }
+
+    AnalysisResults run(ScriptLanguage.Runtime runtime, String source, AnalysisInput input, Path capturedText,
+                        WorkflowScriptProgress observer) throws IOException, InterruptedException {
         var language = runtime.language();
         var started = Instant.now();
         scriptOutput = false;
@@ -60,6 +65,7 @@ final class ScriptJob {
             Files.writeString(script, source, StandardCharsets.UTF_8);
             Files.createDirectory(run.path().resolve("output"));
             append("Running " + language + "…" + System.lineSeparator());
+            if(observer!=null)observer.started();
             int exit;
             try (var text = capturedText == null ? null : Files.newBufferedWriter(capturedText, StandardCharsets.UTF_8)) {
                 var requestPath = run.path().resolve("request.json");
@@ -67,6 +73,7 @@ final class ScriptJob {
                     if (!line.isBlank()) scriptOutput = true;
                     if (text != null) text.write(line);
                     append(line);
+                    if(observer!=null)observer.accept(line);
                 };
                 exit = language.runsInQuPath()
                         ? executeGroovy(script, source, requestPath, input, output)
@@ -75,6 +82,10 @@ final class ScriptJob {
             checkCancelled();
             if (exit != 0)
                 append(System.lineSeparator() + language + " exited with code " + exit + "." + System.lineSeparator());
+            if(observer!=null){
+                if(exit!=0)throw new IOException(observer.failure(logText(),exit));
+                observer.checking();
+            }
             var results = AnalysisResults.load(run, input, exit, this,
                     new AnalysisResults.Provenance(source, request, started, language, runtimeVersion(runtime, run.path())));
             handedOff = true;

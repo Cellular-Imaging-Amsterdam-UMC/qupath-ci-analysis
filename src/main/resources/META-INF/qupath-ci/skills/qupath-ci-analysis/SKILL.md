@@ -5,6 +5,8 @@ description: Analyze QuPath object measurements with Python, R, or QuPath Groovy
 
 # Analysis
 
+In a CI Analysis workflow step, print a line such as `print("CI_PROGRESS 35 Measuring regions", flush=True)` in Python. Use whole percentages from 0 to 100 in ascending order, followed by a short phase or item count. The editor reserves part of the step for collecting inputs, reading output and saving the archive. Scripts without markers still show these phases. Keep sensitive information out of progress messages and exception text. Use CI Workflow 0.1.62 or newer for the elapsed timer and inline error details.
+
 Call `get_context` for the active sources and exact column names. Use `read_script` to obtain the current revision before editing an existing script. Use `write_script`, `request_run`, `get_status` and `get_results` to save and inspect the run. Read individual output items with `read_result`.
 
 In a workflow, `annotations` and `detections` select object sources and `script` contains the script source. Annotation and detection tables include the `Image group` text column from project metadata. Empty values mean ungrouped. A multi-image workflow request contains merged tables with `Project Image` and `Project Entry ID`. For Interactive Analysis, use `imageGroups` for exact group-name filters and `group` values `IMAGE_GROUP` or `GROUP_CLASS` for condition comparisons. Read the request path from `sys.argv[1]` in Python, `commandArgs(trailingOnly = TRUE)[1]` in R, or `args[0]` in QuPath Groovy. Resolve all measurement paths relative to that request. For a single-image overlay follow the contract returned by `get_context`.
